@@ -1,32 +1,39 @@
 const express = require("express");
 const requireAuth = require("../middlewares/auth.middleware");
+const {
+  validateCreateProduct,
+} = require("../middlewares/validateCreateProduct");
+const productController = require("../controllers/product.controller");
 const allowRoles = require("../middlewares/role.middleware");
 const adminController = require("../controllers/admin.controller");
 const categoryController = require("../controllers/category.controller");
+const {
+  validateUpdateProduct,
+} = require("../middlewares/validateUpdateProduct");
 
 const router = express.Router();
 
 router.use(requireAuth);
 router.use(allowRoles("admin"));
 
+router.post("/categories", categoryController.createCategory);
+router.get("/categories", categoryController.listCategories);
+
+router.get("/users", adminController.listUsers);
+
 router.post(
-  "/categories",
-  requireAuth,
-  allowRoles("admin"),
-  categoryController.createCategory,
-);
-router.get(
-  "/categories",
-  requireAuth,
-  allowRoles("admin"),
-  categoryController.listCategories,
+  "/products",
+  validateCreateProduct,
+  productController.createProduct,
 );
 
-router.get(
-  "/users",
-  requireAuth,
-  allowRoles("admin"),
-  adminController.listUsers,
+router.get("/products", productController.listProducts);
+
+// Router-level requireAuth aur allowRoles("admin") ke neeche:
+router.patch(
+  "/products/:id",
+  validateUpdateProduct,
+  productController.updateProduct,
 );
 
 router.get("/access-check", (req, res) => {

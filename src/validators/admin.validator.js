@@ -5,7 +5,7 @@ function isPositiveIntegerString(value) {
   return typeof value === "string" && /^[1-9]\d*$/.test(value);
 }
 
-function parseListUsersQuery(query) {
+function parseListQuery(query) {
   const { page = "1", limit = "10", search = "" } = query;
 
   if (!isPositiveIntegerString(page) || !isPositiveIntegerString(limit)) {
@@ -39,4 +39,7 @@ function parseListUsersQuery(query) {
   };
 }
 
-module.exports = { parseListUsersQuery };
+module.exports = {
+  parseListQuery,
+  parseListUsersQuery: parseListQuery,
+};
