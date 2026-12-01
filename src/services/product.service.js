@@ -17,8 +17,8 @@ async function createProduct(input) {
   };
 }
 
-async function listProducts({ page, limit, search }) {
-  const filter = {};
+async function listProducts({ page, limit, search }, filters = {}) {
+  const filter = { ...filters };
 
   if (search) {
     const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -92,4 +92,19 @@ async function updateProduct(id, changes) {
   };
 }
 
-module.exports = { createProduct, listProducts, updateProduct };
+function listMarketplaceProducts({ page, limit, search, categoryId }) {
+  const filters = { isAvailable: true };
+
+  if (categoryId) {
+    filters.categoryId = categoryId;
+  }
+
+  return listProducts({ page, limit, search }, filters);
+}
+
+module.exports = {
+  createProduct,
+  listProducts,
+  updateProduct,
+  listMarketplaceProducts,
+};

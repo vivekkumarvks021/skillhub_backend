@@ -1,16 +1,17 @@
 const express = require("express");
 const authRoutes = require("./routes/auth.routes");
 const errorHandler = require("./middlewares/error.middleware");
+const marketplaceRoutes = require("./routes/marketplace.routes");
 const cookieParser = require("cookie-parser");
 const adminRoutes = require("./routes/admin.routes");
 const profileRoutes = require("./routes/profile.routes");
-const cors = require("cors"); // Agar already imported hai, dobara mat likhna
+const cartRoutes = require("./routes/cart.routes");
+const cors = require("cors");
 const app = express();
 
 app.use(express.json());
 app.use(cookieParser());
 
-// API routes register karne se pehle
 app.use(
   cors({
     origin: "http://localhost:5173",
@@ -28,7 +29,8 @@ app.get("/api/health", (req, res) => {
 app.use("/api/auth", authRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/profile", profileRoutes);
-
+app.use("/api/marketplace", marketplaceRoutes);
+app.use("/api/cart", cartRoutes);
 app.use(errorHandler);
 
 module.exports = app;
