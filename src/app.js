@@ -7,6 +7,7 @@ const adminRoutes = require("./routes/admin.routes");
 const profileRoutes = require("./routes/profile.routes");
 const cartRoutes = require("./routes/cart.routes");
 const orderRoutes = require("./routes/order.routes");
+const wishlistRoutes = require("./routes/wishlist.routes");
 const cors = require("cors");
 const app = express();
 
@@ -33,6 +34,8 @@ app.use("/api/profile", profileRoutes);
 app.use("/api/marketplace", marketplaceRoutes);
 app.use("/api/cart", cartRoutes);
 app.use("/api/orders", orderRoutes);
+
+app.use("/api/wishlist", wishlistRoutes);
 app.use(errorHandler);
 
 module.exports = app;
