@@ -208,7 +208,167 @@ const getEmployerProfile = async (userId) => {
   };
 };
 
+const updateEmployerProfile = async (userId, payload) => {
+  const session = await mongoose.startSession();
+
+  try {
+    return await session.withTransaction(async () => {
+      const user = await User.findById(userId).session(session);
+
+      if (!user) {
+        throw createError("User not found", 404);
+      }
+
+      const profile = await EmployerProfile.findOne({
+        user: userId,
+      }).session(session);
+
+      if (!profile) {
+        throw createError("Employer profile not found", 404);
+      }
+
+      const profileUpdates = {};
+
+      const isNameChanged =
+        payload.name !== undefined && payload.name !== user.name;
+
+      const isDesignationChanged =
+        payload.designation !== undefined &&
+        payload.designation !== profile.designation;
+
+      const isPhoneChanged =
+        payload.phone !== undefined && payload.phone !== profile.phone;
+
+      const hasVerificationChanges = isNameChanged || isDesignationChanged;
+
+      const hasChanges = hasVerificationChanges || isPhoneChanged;
+
+      if (!hasChanges) {
+        return {
+          id: profile._id,
+          verificationStatus: profile.verificationStatus,
+          updated: false,
+          requiresReverification: false,
+        };
+      }
+
+      // Update user name
+      if (isNameChanged) {
+        user.name = payload.name;
+        await user.save({ session });
+      }
+
+      // Update employer-specific fields
+      if (isDesignationChanged) {
+        profileUpdates.designation = payload.designation;
+      }
+
+      if (isPhoneChanged) {
+        profileUpdates.phone = payload.phone;
+      }
+
+      // Approved employer must be verified again
+      const requiresReverification =
+        profile.verificationStatus === "approved" && hasVerificationChanges;
+
+      if (requiresReverification) {
+        profileUpdates.verificationStatus = "pending";
+        profileUpdates.rejectionReason = "";
+        profileUpdates.reviewedBy = null;
+        profileUpdates.reviewedAt = null;
+      }
+
+      // Refresh review version even for name-only changes
+      profileUpdates.updatedAt = new Date();
+
+      const updatedProfile = await EmployerProfile.findOneAndUpdate(
+        { _id: profile._id },
+        { $set: profileUpdates },
+        {
+          new: true,
+          runValidators: true,
+          session,
+        },
+      );
+
+      if (!updatedProfile) {
+        throw createError("Employer profile not found", 404);
+      }
+
+      return {
+        id: updatedProfile._id,
+        name: user.name,
+        designation: updatedProfile.designation,
+        phone: updatedProfile.phone,
+        verificationStatus: updatedProfile.verificationStatus,
+        updated: true,
+        requiresReverification,
+        updatedAt: updatedProfile.updatedAt,
+      };
+    });
+  } finally {
+    await session.endSession();
+  }
+};
+
+const resubmitEmployerProfile = async (userId) => {
+  const updatedProfile = await EmployerProfile.findOneAndUpdate(
+    {
+      user: userId,
+      verificationStatus: "rejected",
+    },
+    {
+      $set: {
+        verificationStatus: "pending",
+        rejectionReason: "",
+        reviewedBy: null,
+        reviewedAt: null,
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
+    },
+  )
+    .select(
+      `
+        verificationStatus
+        rejectionReason
+        reviewedAt
+        updatedAt
+      `,
+    )
+    .lean();
+
+  if (!updatedProfile) {
+    const existingProfile = await EmployerProfile.findOne({
+      user: userId,
+    })
+      .select("verificationStatus")
+      .lean();
+
+    if (!existingProfile) {
+      throw createError("Employer profile not found", 404);
+    }
+
+    throw createError(
+      "Only rejected employers can resubmit their profile",
+      409,
+    );
+  }
+
+  return {
+    id: updatedProfile._id,
+    verificationStatus: updatedProfile.verificationStatus,
+    rejectionReason: updatedProfile.rejectionReason,
+    reviewedAt: updatedProfile.reviewedAt,
+    updatedAt: updatedProfile.updatedAt,
+  };
+};
+
 module.exports = {
   registerEmployer,
   getEmployerProfile,
+  updateEmployerProfile,
+  resubmitEmployerProfile,
 };

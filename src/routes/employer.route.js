@@ -3,6 +3,8 @@ const express = require("express");
 const {
   registerEmployer,
   getEmployerProfile,
+  updateEmployerProfile,
+  resubmitEmployerProfile,
 } = require("../controllers/employer.controller");
 const {
   requireVerifiedEmployer,
@@ -10,6 +12,7 @@ const {
 
 const {
   validateEmployerRegistration,
+  validateEmployerProfileUpdate,
 } = require("../validators/employer.validator");
 
 const requireAuth = require("../middlewares/auth.middleware");
@@ -20,21 +23,23 @@ const router = express.Router();
 // Public route
 router.post("/register", validateEmployerRegistration, registerEmployer);
 
-// Protected route
-router.get("/profile", requireAuth, allowRoles("employer"), getEmployerProfile);
+router.use(requireAuth, allowRoles("employer"));
 
-router.get(
-  "/verify-access",
-  requireAuth,
-  allowRoles("employer"),
-  requireVerifiedEmployer,
-  (req, res) => {
-    return res.status(200).json({
-      success: true,
-      message: "Employer recruitment access granted",
-      data: req.employer,
-    });
-  },
-);
+// Protected route
+router.get("/profile", getEmployerProfile);
+
+// Update employer profile
+router.patch("/profile", validateEmployerProfileUpdate, updateEmployerProfile);
+
+// Resubmit rejected employer profile
+router.post("/resubmit", resubmitEmployerProfile);
+
+router.get("/verify-access", requireVerifiedEmployer, (req, res) => {
+  return res.status(200).json({
+    success: true,
+    message: "Employer recruitment access granted",
+    data: req.employer,
+  });
+});
 
 module.exports = router;

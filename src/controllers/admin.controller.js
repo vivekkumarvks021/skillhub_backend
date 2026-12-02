@@ -61,14 +61,14 @@ const updateEmployerVerification = async (req, res, next) => {
   try {
     const { employerId } = req.params;
     const adminId = req.user._id;
-
-    const { status, rejectionReason } = req.validatedBody;
+    const { status, rejectionReason, expectedUpdatedAt } = req.validatedBody;
 
     const data = await adminService.updateEmployerVerification({
       employerId,
       adminId,
       status,
       rejectionReason,
+      expectedUpdatedAt,
     });
 
     return res.status(200).json({

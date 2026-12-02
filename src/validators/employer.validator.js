@@ -174,21 +174,19 @@ const validateEmployerListQuery = (req, res, next) => {
 
 const validateEmployerVerification = (req, res, next) => {
   const { employerId } = req.params;
-  const { status, rejectionReason } = req.body || {};
+
+  const { status, rejectionReason, expectedUpdatedAt } = req.body || {};
 
   const errors = [];
 
-  // Validate MongoDB ObjectId
   if (!/^[a-fA-F0-9]{24}$/.test(employerId)) {
     errors.push("Invalid employer ID");
   }
 
-  // Validate verification status
   if (!["approved", "rejected"].includes(status)) {
     errors.push("Status must be approved or rejected");
   }
 
-  // Rejection reason is mandatory for rejection
   if (status === "rejected") {
     if (
       typeof rejectionReason !== "string" ||
@@ -197,6 +195,14 @@ const validateEmployerVerification = (req, res, next) => {
     ) {
       errors.push("Rejection reason must be between 10 and 500 characters");
     }
+  }
+
+  // New: Validate expectedUpdatedAt
+  if (
+    typeof expectedUpdatedAt !== "string" ||
+    !Number.isFinite(Date.parse(expectedUpdatedAt))
+  ) {
+    errors.push("Valid expectedUpdatedAt is required");
   }
 
   if (errors.length) {
@@ -210,13 +216,84 @@ const validateEmployerVerification = (req, res, next) => {
   req.validatedBody = {
     status,
     rejectionReason: status === "rejected" ? rejectionReason.trim() : "",
+
+    // New: Convert timestamp string into Date object
+    expectedUpdatedAt: new Date(expectedUpdatedAt),
   };
 
   next();
+};
+
+const validateEmployerProfileUpdate = (req, res, next) => {
+  const body = req.body;
+
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid request body",
+    });
+  }
+
+  const allowedFields = ["name", "designation", "phone"];
+  const fields = Object.keys(body);
+
+  const errors = [];
+  const validatedBody = {};
+
+  if (!fields.length) {
+    errors.push("At least one field is required");
+  }
+
+  const invalidFields = fields.filter(
+    (field) => !allowedFields.includes(field),
+  );
+
+  if (invalidFields.length) {
+    errors.push(`Fields cannot be updated: ${invalidFields.join(", ")}`);
+  }
+
+  if ("name" in body) {
+    if (!isValidString(body.name, 2, 100)) {
+      errors.push("Name must be between 2 and 100 characters");
+    } else {
+      validatedBody.name = body.name.trim();
+    }
+  }
+
+  if ("designation" in body) {
+    if (!isValidString(body.designation, 2, 100)) {
+      errors.push("Designation must be between 2 and 100 characters");
+    } else {
+      validatedBody.designation = body.designation.trim();
+    }
+  }
+
+  if ("phone" in body) {
+    if (
+      typeof body.phone !== "string" ||
+      (body.phone.trim() !== "" && !/^\+?[0-9]{10,15}$/.test(body.phone.trim()))
+    ) {
+      errors.push("Invalid phone number");
+    } else {
+      validatedBody.phone = body.phone.trim();
+    }
+  }
+
+  if (errors.length) {
+    return res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors,
+    });
+  }
+
+  req.validatedBody = validatedBody;
+  expectedUpdatedAt: (new Date(expectedUpdatedAt), next());
 };
 
 module.exports = {
   validateEmployerRegistration,
   validateEmployerListQuery,
   validateEmployerVerification,
+  validateEmployerProfileUpdate,
 };

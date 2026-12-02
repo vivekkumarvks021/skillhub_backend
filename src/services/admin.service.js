@@ -293,11 +293,13 @@ const updateEmployerVerification = async ({
   adminId,
   status,
   rejectionReason,
+  expectedUpdatedAt,
 }) => {
   const updatedEmployer = await EmployerProfile.findOneAndUpdate(
     {
       _id: employerId,
       verificationStatus: "pending",
+      updatedAt: expectedUpdatedAt,
     },
     {
       $set: {
@@ -331,12 +333,23 @@ const updateEmployerVerification = async ({
       .select("verificationStatus")
       .lean();
 
+    // Employer does not exist
     if (!existingEmployer) {
       const error = new Error("Employer not found");
       error.statusCode = 404;
       throw error;
     }
 
+    // Employer details changed after admin fetched them
+    if (existingEmployer.verificationStatus === "pending") {
+      const error = new Error(
+        "Employer details have changed. Refresh and review again.",
+      );
+      error.statusCode = 409;
+      throw error;
+    }
+
+    // Employer has already been reviewed
     const error = new Error(
       `Employer verification is already ${existingEmployer.verificationStatus}`,
     );
