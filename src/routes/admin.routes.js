@@ -43,4 +43,8 @@ router.get("/access-check", (req, res) => {
   });
 });
 
+router.get("/analytics/summary", adminController.getAnalyticsSummary);
+router.get("/analytics/order-trend", adminController.getOrderTrend);
+router.get("/analytics/top-products", adminController.getTopProducts);
+
 module.exports = router;

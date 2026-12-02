@@ -140,31 +140,39 @@ async function placeOrder({ userId, checkoutKey }) {
   }
 }
 
-async function listMyOrders({ userId, page, limit }) {
-  const filter = { userId };
+async function listOrders({ user, page, limit }) {
+  const isAdmin = user.role === "admin";
+  const filter = isAdmin ? {} : { userId: user._id };
 
-  const [orders, total] = await Promise.all([
-    Order.find(filter)
-      .select("_id items subtotalInPaise createdAt")
-      .sort({ createdAt: -1, _id: -1 })
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .lean(),
+  const query = Order.find(filter)
+    .select("_id items subtotalInPaise createdAt")
+    .sort({ createdAt: -1, _id: -1 })
+    .skip((page - 1) * limit)
+    .limit(limit);
+
+  if (isAdmin) {
+    query.select("userId").populate("userId", "name email");
+  }
+
+  const [rows, total] = await Promise.all([
+    query.lean(),
     Order.countDocuments(filter),
   ]);
 
+  const orders = rows.map(({ _id, userId: buyer, ...fields }) => {
+    const order = { id: _id.toString(), ...fields };
+
+    if (isAdmin) {
+      order.buyer = buyer ? { name: buyer.name, email: buyer.email } : null;
+    }
+
+    return order;
+  });
+
   return {
-    orders: orders.map(({ _id, ...order }) => ({
-      id: _id.toString(),
-      ...order,
-    })),
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.ceil(total / limit),
-    },
+    orders,
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
   };
 }
 
-module.exports = { placeOrder, listMyOrders, placeBuyNowOrder };
+module.exports = { placeOrder, listOrders, placeBuyNowOrder };

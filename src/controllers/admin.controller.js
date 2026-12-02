@@ -16,4 +16,36 @@ async function listUsers(req, res, next) {
   }
 }
 
-module.exports.listUsers = listUsers;
+async function getAnalyticsSummary(req, res, next) {
+  try {
+    const summary = await adminService.getAnalyticsSummary();
+    return res.status(200).json({ success: true, data: summary });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function getOrderTrend(req, res, next) {
+  try {
+    const data = await adminService.getOrderTrend();
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function getTopProducts(req, res, next) {
+  try {
+    const data = await adminService.getTopProducts();
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+module.exports = {
+  listUsers,
+  getAnalyticsSummary,
+  getOrderTrend,
+  getTopProducts,
+};

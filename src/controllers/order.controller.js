@@ -23,7 +23,7 @@ async function placeOrder(req, res, next) {
   }
 }
 
-async function listMyOrders(req, res, next) {
+async function listOrders(req, res, next) {
   try {
     const { page = "1", limit = "10" } = req.query;
 
@@ -49,8 +49,8 @@ async function listMyOrders(req, res, next) {
       });
     }
 
-    const data = await orderService.listMyOrders({
-      userId: req.user._id,
+    const data = await orderService.listOrders({
+      user: req.user,
       page: pageNumber,
       limit: pageSize,
     });
@@ -91,4 +91,4 @@ async function placeBuyNowOrder(req, res, next) {
   }
 }
 
-module.exports = { placeOrder, listMyOrders, placeBuyNowOrder };
+module.exports = { placeOrder, listOrders, placeBuyNowOrder };

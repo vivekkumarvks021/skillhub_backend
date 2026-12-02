@@ -5,9 +5,14 @@ const allowRoles = require("../middlewares/role.middleware");
 
 const router = express.Router();
 
+router.get(
+  "/",
+  requireAuth,
+  allowRoles("developer", "admin"),
+  orderController.listOrders,
+);
 router.use(requireAuth, allowRoles("developer"));
 router.post("/", orderController.placeOrder);
-router.get("/", orderController.listMyOrders);
 router.post("/buy-now", orderController.placeBuyNowOrder);
 
 module.exports = router;
