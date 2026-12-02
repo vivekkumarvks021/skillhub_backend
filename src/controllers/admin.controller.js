@@ -57,10 +57,35 @@ const listEmployers = async (req, res, next) => {
   }
 };
 
+const updateEmployerVerification = async (req, res, next) => {
+  try {
+    const { employerId } = req.params;
+    const adminId = req.user._id;
+
+    const { status, rejectionReason } = req.validatedBody;
+
+    const data = await adminService.updateEmployerVerification({
+      employerId,
+      adminId,
+      status,
+      rejectionReason,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: `Employer ${status} successfully`,
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   listUsers,
   getAnalyticsSummary,
   getOrderTrend,
   getTopProducts,
   listEmployers,
+  updateEmployerVerification,
 };

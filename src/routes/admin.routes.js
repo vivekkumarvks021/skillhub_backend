@@ -12,7 +12,13 @@ const {
 } = require("../middlewares/validateUpdateProduct");
 const {
   validateEmployerListQuery,
+  validateEmployerVerification,
 } = require("../validators/employer.validator");
+const {
+  listEmployers,
+  updateEmployerVerification,
+} = require("../controllers/admin.controller");
+
 const router = express.Router();
 
 router.use(requireAuth);
@@ -53,6 +59,12 @@ router.get(
   "/employers",
   validateEmployerListQuery,
   adminController.listEmployers,
+);
+
+router.patch(
+  "/employers/:employerId/verification",
+  validateEmployerVerification,
+  updateEmployerVerification,
 );
 
 module.exports = router;

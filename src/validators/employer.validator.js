@@ -172,7 +172,51 @@ const validateEmployerListQuery = (req, res, next) => {
   next();
 };
 
+const validateEmployerVerification = (req, res, next) => {
+  const { employerId } = req.params;
+  const { status, rejectionReason } = req.body || {};
+
+  const errors = [];
+
+  // Validate MongoDB ObjectId
+  if (!/^[a-fA-F0-9]{24}$/.test(employerId)) {
+    errors.push("Invalid employer ID");
+  }
+
+  // Validate verification status
+  if (!["approved", "rejected"].includes(status)) {
+    errors.push("Status must be approved or rejected");
+  }
+
+  // Rejection reason is mandatory for rejection
+  if (status === "rejected") {
+    if (
+      typeof rejectionReason !== "string" ||
+      rejectionReason.trim().length < 10 ||
+      rejectionReason.trim().length > 500
+    ) {
+      errors.push("Rejection reason must be between 10 and 500 characters");
+    }
+  }
+
+  if (errors.length) {
+    return res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors,
+    });
+  }
+
+  req.validatedBody = {
+    status,
+    rejectionReason: status === "rejected" ? rejectionReason.trim() : "",
+  };
+
+  next();
+};
+
 module.exports = {
   validateEmployerRegistration,
   validateEmployerListQuery,
+  validateEmployerVerification,
 };

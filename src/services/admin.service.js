@@ -288,10 +288,80 @@ const listEmployers = async ({ page = 1, limit = 10, search = "", status }) => {
   };
 };
 
+const updateEmployerVerification = async ({
+  employerId,
+  adminId,
+  status,
+  rejectionReason,
+}) => {
+  const updatedEmployer = await EmployerProfile.findOneAndUpdate(
+    {
+      _id: employerId,
+      verificationStatus: "pending",
+    },
+    {
+      $set: {
+        verificationStatus: status,
+        rejectionReason: status === "rejected" ? rejectionReason : "",
+        reviewedBy: adminId,
+        reviewedAt: new Date(),
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
+    },
+  )
+    .select(
+      `
+        user
+        company
+        verificationStatus
+        rejectionReason
+        reviewedBy
+        reviewedAt
+        updatedAt
+      `,
+    )
+    .lean();
+
+  // Handle unsuccessful update
+  if (!updatedEmployer) {
+    const existingEmployer = await EmployerProfile.findById(employerId)
+      .select("verificationStatus")
+      .lean();
+
+    if (!existingEmployer) {
+      const error = new Error("Employer not found");
+      error.statusCode = 404;
+      throw error;
+    }
+
+    const error = new Error(
+      `Employer verification is already ${existingEmployer.verificationStatus}`,
+    );
+
+    error.statusCode = 409;
+    throw error;
+  }
+
+  return {
+    id: updatedEmployer._id,
+    userId: updatedEmployer.user,
+    companyId: updatedEmployer.company,
+    verificationStatus: updatedEmployer.verificationStatus,
+    rejectionReason: updatedEmployer.rejectionReason,
+    reviewedBy: updatedEmployer.reviewedBy,
+    reviewedAt: updatedEmployer.reviewedAt,
+    updatedAt: updatedEmployer.updatedAt,
+  };
+};
+
 module.exports = {
   listUsers,
   getAnalyticsSummary,
   getOrderTrend,
   getTopProducts,
   listEmployers,
+  updateEmployerVerification,
 };
