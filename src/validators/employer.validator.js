@@ -1,0 +1,121 @@
+const COMPANY_SIZES = [
+  "1-10",
+  "11-50",
+  "51-200",
+  "201-500",
+  "501-1000",
+  "1000+",
+];
+
+const isValidEmail = (email) =>
+  typeof email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+
+const isValidString = (value, min, max) =>
+  typeof value === "string" &&
+  value.trim().length >= min &&
+  value.trim().length <= max;
+
+const validateEmployerRegistration = (req, res, next) => {
+  const { name, email, password, designation, phone, company } = req.body || {};
+
+  const errors = [];
+
+  if (!isValidString(name, 2, 100)) {
+    errors.push("Name must be between 2 and 100 characters");
+  }
+
+  if (!isValidEmail(email?.trim?.())) {
+    errors.push("Invalid work email");
+  }
+
+  if (
+    typeof password !== "string" ||
+    password.length < 8 ||
+    Buffer.byteLength(password, "utf8") > 72
+  ) {
+    errors.push(
+      "Password must have at least 8 characters and at most 72 bytes",
+    );
+  }
+
+  if (!isValidString(designation, 2, 100)) {
+    errors.push("Invalid designation");
+  }
+
+  if (
+    phone !== undefined &&
+    (typeof phone !== "string" || !/^\+?[0-9]{10,15}$/.test(phone.trim()))
+  ) {
+    errors.push("Invalid phone number");
+  }
+
+  if (!company || typeof company !== "object" || Array.isArray(company)) {
+    errors.push("Company details are required");
+  } else {
+    if (!isValidString(company.name, 2, 150)) {
+      errors.push("Invalid company name");
+    }
+
+    if (!isValidString(company.industry, 2, 100)) {
+      errors.push("Invalid industry");
+    }
+
+    if (!COMPANY_SIZES.includes(company.companySize)) {
+      errors.push("Invalid company size");
+    }
+
+    if (!isValidString(company.headquarters, 2, 150)) {
+      errors.push("Invalid headquarters");
+    }
+
+    if (
+      company.description !== undefined &&
+      (typeof company.description !== "string" ||
+        company.description.trim().length > 2000)
+    ) {
+      errors.push("Invalid company description");
+    }
+
+    if (
+      company.foundedYear !== undefined &&
+      (!Number.isInteger(company.foundedYear) ||
+        company.foundedYear < 1800 ||
+        company.foundedYear > new Date().getFullYear())
+    ) {
+      errors.push("Invalid founded year");
+    }
+
+    try {
+      if (typeof company.website !== "string") {
+        throw new Error("Invalid website");
+      }
+
+      const website = new URL(company.website);
+
+      if (
+        !["http:", "https:"].includes(website.protocol) ||
+        !website.hostname.includes(".") ||
+        website.username ||
+        website.password
+      ) {
+        throw new Error("Invalid website");
+      }
+    } catch {
+      errors.push("Invalid company website");
+    }
+  }
+
+  if (errors.length) {
+    return res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors,
+    });
+  }
+
+  next();
+};
+
+module.exports = {
+  validateEmployerRegistration,
+};
