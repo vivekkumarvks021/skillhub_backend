@@ -132,6 +132,83 @@ const registerEmployer = async (payload) => {
   }
 };
 
+const getEmployerProfile = async (userId) => {
+  const profile = await EmployerProfile.findOne({
+    user: userId,
+  })
+    .select("-__v")
+    .populate({
+      path: "user",
+      select: "name email role createdAt",
+    })
+    .populate({
+      path: "company",
+      select: `
+        name
+        website
+        domain
+        logoUrl
+        description
+        industry
+        companySize
+        headquarters
+        foundedYear
+        isActive
+      `,
+    })
+    .lean();
+
+  if (!profile) {
+    throw createError("Employer profile not found", 404);
+  }
+
+  const { user, company } = profile;
+
+  if (!user || !company) {
+    throw createError("Employer profile data is incomplete", 409);
+  }
+
+  return {
+    id: profile._id,
+
+    user: {
+      id: user._id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      createdAt: user.createdAt,
+    },
+
+    designation: profile.designation,
+    workEmail: profile.workEmail,
+    phone: profile.phone,
+
+    company: {
+      id: company._id,
+      name: company.name,
+      website: company.website,
+      domain: company.domain,
+      logoUrl: company.logoUrl,
+      description: company.description,
+      industry: company.industry,
+      companySize: company.companySize,
+      headquarters: company.headquarters,
+      foundedYear: company.foundedYear,
+      isActive: company.isActive,
+    },
+
+    verification: {
+      status: profile.verificationStatus,
+      rejectionReason: profile.rejectionReason,
+      reviewedAt: profile.reviewedAt,
+    },
+
+    createdAt: profile.createdAt,
+    updatedAt: profile.updatedAt,
+  };
+};
+
 module.exports = {
   registerEmployer,
+  getEmployerProfile,
 };

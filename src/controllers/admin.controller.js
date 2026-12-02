@@ -43,9 +43,24 @@ async function getTopProducts(req, res, next) {
   }
 }
 
+const listEmployers = async (req, res, next) => {
+  try {
+    const data = await adminService.listEmployers(req.validatedQuery);
+
+    return res.status(200).json({
+      success: true,
+      message: "Employers fetched successfully",
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   listUsers,
   getAnalyticsSummary,
   getOrderTrend,
   getTopProducts,
+  listEmployers,
 };

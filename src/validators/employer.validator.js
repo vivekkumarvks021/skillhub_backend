@@ -7,6 +7,8 @@ const COMPANY_SIZES = [
   "1000+",
 ];
 
+const VERIFICATION_STATUSES = ["pending", "approved", "rejected"];
+
 const isValidEmail = (email) =>
   typeof email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
@@ -116,6 +118,61 @@ const validateEmployerRegistration = (req, res, next) => {
   next();
 };
 
+const validateEmployerListQuery = (req, res, next) => {
+  const { page = "1", limit = "10", search = "", status } = req.query;
+
+  const errors = [];
+
+  const isPositiveInteger = (value) =>
+    typeof value === "string" &&
+    /^\d+$/.test(value) &&
+    Number.isSafeInteger(Number(value)) &&
+    Number(value) > 0;
+
+  if (!isPositiveInteger(page)) {
+    errors.push("Page must be a positive integer");
+  }
+
+  if (!isPositiveInteger(limit) || Number(limit) > 100) {
+    errors.push("Limit must be between 1 and 100");
+  }
+
+  if (typeof search !== "string" || search.trim().length > 100) {
+    errors.push("Search must not exceed 100 characters");
+  }
+
+  if (status !== undefined && !VERIFICATION_STATUSES.includes(status)) {
+    errors.push("Invalid verification status");
+  }
+
+  if (errors.length) {
+    return res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors,
+    });
+  }
+
+  const skip = (Number(page) - 1) * Number(limit);
+
+  if (!Number.isSafeInteger(skip)) {
+    return res.status(400).json({
+      success: false,
+      message: "Pagination offset is too large",
+    });
+  }
+
+  req.validatedQuery = {
+    page: Number(page),
+    limit: Number(limit),
+    search: search.trim(),
+    status,
+  };
+
+  next();
+};
+
 module.exports = {
   validateEmployerRegistration,
+  validateEmployerListQuery,
 };

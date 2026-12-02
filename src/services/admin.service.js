@@ -1,6 +1,9 @@
 const Product = require("../models/product.model");
 const Order = require("../models/order.model");
 const User = require("../models/user.model");
+const Company = require("../models/company.model");
+const EmployerProfile = require("../models/employerProfile.model");
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
 
@@ -146,9 +149,149 @@ async function getTopProducts() {
   };
 }
 
+const listEmployers = async ({ page = 1, limit = 10, search = "", status }) => {
+  const skip = (page - 1) * limit;
+
+  const pipeline = [];
+
+  // 1. Filter by verification status
+  if (status) {
+    pipeline.push({
+      $match: {
+        verificationStatus: status,
+      },
+    });
+  }
+
+  // 2. Join User collection
+  pipeline.push(
+    {
+      $lookup: {
+        from: User.collection.name,
+        localField: "user",
+        foreignField: "_id",
+        as: "user",
+      },
+    },
+    {
+      $unwind: "$user",
+    },
+  );
+
+  // 3. Join Company collection
+  pipeline.push(
+    {
+      $lookup: {
+        from: Company.collection.name,
+        localField: "company",
+        foreignField: "_id",
+        as: "company",
+      },
+    },
+    {
+      $unwind: "$company",
+    },
+  );
+
+  // 4. Apply search
+  if (search) {
+    const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+    const searchRegex = new RegExp(escapedSearch, "i");
+
+    pipeline.push({
+      $match: {
+        $or: [
+          { "user.name": searchRegex },
+          { "user.email": searchRegex },
+          { "company.name": searchRegex },
+          { designation: searchRegex },
+        ],
+      },
+    });
+  }
+
+  // 5. Pagination and total count
+  pipeline.push({
+    $facet: {
+      employers: [
+        {
+          $sort: {
+            createdAt: -1,
+            _id: -1,
+          },
+        },
+        {
+          $skip: skip,
+        },
+        {
+          $limit: limit,
+        },
+        {
+          $project: {
+            _id: 0,
+            id: "$_id",
+
+            user: {
+              id: "$user._id",
+              name: "$user.name",
+              email: "$user.email",
+              role: "$user.role",
+            },
+
+            company: {
+              id: "$company._id",
+              name: "$company.name",
+              website: "$company.website",
+              domain: "$company.domain",
+              industry: "$company.industry",
+              companySize: "$company.companySize",
+              headquarters: "$company.headquarters",
+              isActive: "$company.isActive",
+            },
+
+            designation: 1,
+            workEmail: 1,
+            phone: 1,
+            verificationStatus: 1,
+            rejectionReason: 1,
+            reviewedAt: 1,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        },
+      ],
+
+      metadata: [
+        {
+          $count: "total",
+        },
+      ],
+    },
+  });
+
+  // 6. Execute aggregation pipeline
+  const [result] = await EmployerProfile.aggregate(pipeline);
+
+  const employers = result?.employers ?? [];
+  const total = result?.metadata?.[0]?.total ?? 0;
+
+  // 7. Return paginated response
+  return {
+    employers,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  };
+};
+
 module.exports = {
   listUsers,
   getAnalyticsSummary,
   getOrderTrend,
   getTopProducts,
+  listEmployers,
 };

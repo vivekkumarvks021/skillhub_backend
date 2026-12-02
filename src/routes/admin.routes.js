@@ -10,7 +10,9 @@ const categoryController = require("../controllers/category.controller");
 const {
   validateUpdateProduct,
 } = require("../middlewares/validateUpdateProduct");
-
+const {
+  validateEmployerListQuery,
+} = require("../validators/employer.validator");
 const router = express.Router();
 
 router.use(requireAuth);
@@ -46,5 +48,11 @@ router.get("/access-check", (req, res) => {
 router.get("/analytics/summary", adminController.getAnalyticsSummary);
 router.get("/analytics/order-trend", adminController.getOrderTrend);
 router.get("/analytics/top-products", adminController.getTopProducts);
+
+router.get(
+  "/employers",
+  validateEmployerListQuery,
+  adminController.listEmployers,
+);
 
 module.exports = router;
