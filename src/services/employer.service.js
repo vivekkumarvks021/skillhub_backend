@@ -2,8 +2,8 @@ const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 
 const User = require("../models/user.model");
-const Company = require("../models/company.model");
 const EmployerProfile = require("../models/employerProfile.model");
+const { normalizeDomain } = require("../utils/domain.util");
 
 const createError = (message, statusCode) => {
   const error = new Error(message);
@@ -12,13 +12,18 @@ const createError = (message, statusCode) => {
 };
 
 const getCompanyDomain = (website) => {
-  return new URL(website).hostname.toLowerCase().replace(/^www\./, "");
+  try {
+    return normalizeDomain(website);
+  } catch (error) {
+    throw createError(error.message, 400);
+  }
 };
 
 const registerEmployer = async (payload) => {
   const { name, email, password, designation, phone, company } = payload;
 
   const normalizedEmail = email.trim().toLowerCase();
+
   const domain = getCompanyDomain(company.website);
 
   const hashedPassword = await bcrypt.hash(password, 12);
@@ -49,16 +54,15 @@ const registerEmployer = async (payload) => {
         { session },
       );
 
-      // 3. Find existing company
-      let companyRecord = await Company.findOne({
-        domain,
-      }).session(session);
+      // 3. Create employer profile
+      const [employerProfile] = await EmployerProfile.create(
+        [
+          {
+            user: user._id,
 
-      // 4. Create company if not available
-      if (!companyRecord) {
-        [companyRecord] = await Company.create(
-          [
-            {
+            company: null,
+
+            companyInformation: {
               name: company.name.trim(),
               website: company.website.trim(),
               domain,
@@ -67,23 +71,8 @@ const registerEmployer = async (payload) => {
               headquarters: company.headquarters.trim(),
               description: company.description?.trim() || "",
               foundedYear: company.foundedYear,
-              createdBy: user._id,
             },
-          ],
-          { session },
-        );
-      }
 
-      if (!companyRecord.isActive) {
-        throw createError("Company is inactive", 403);
-      }
-
-      // 5. Create employer profile
-      const [employerProfile] = await EmployerProfile.create(
-        [
-          {
-            user: user._id,
-            company: companyRecord._id,
             designation: designation.trim(),
             workEmail: normalizedEmail,
             phone: phone?.trim() || "",
@@ -93,7 +82,7 @@ const registerEmployer = async (payload) => {
         { session },
       );
 
-      // 6. Prepare response
+      // 4. Prepare response
       return {
         user: {
           id: user._id,
@@ -102,11 +91,9 @@ const registerEmployer = async (payload) => {
           role: user.role,
         },
 
-        company: {
-          id: companyRecord._id,
-          name: companyRecord.name,
-          domain: companyRecord.domain,
-        },
+        company: null,
+
+        companyInformation: employerProfile.companyInformation.toObject(),
 
         employerProfile: {
           id: employerProfile._id,
@@ -118,8 +105,12 @@ const registerEmployer = async (payload) => {
 
     return result;
   } catch (error) {
+    console.log("Error message:", error.message);
+    console.log("Error statusCode:", error.statusCode);
+    console.log("Error code:", error.code);
+
     if (error.code === 11000) {
-      if (error.keyPattern?.email) {
+      if (error.keyPattern?.email || error.keyValue?.email) {
         throw createError("Email already registered", 409);
       }
 
@@ -162,10 +153,24 @@ const getEmployerProfile = async (userId) => {
     throw createError("Employer profile not found", 404);
   }
 
-  const { user, company } = profile;
+  const {
+    user,
+    company,
+    companyInformation,
+    verificationStatus,
+    designation,
+    workEmail,
+    phone,
+  } = profile;
 
-  if (!user || !company) {
-    throw createError("Employer profile data is incomplete", 409);
+  if (!user) {
+    throw createError("Employer user not found", 409);
+  }
+
+  const isApproved = verificationStatus === "approved";
+
+  if (isApproved && !company) {
+    throw createError("Verified company not found", 409);
   }
 
   return {
@@ -179,46 +184,27 @@ const getEmployerProfile = async (userId) => {
       createdAt: user.createdAt,
     },
 
-    designation: profile.designation,
-    workEmail: profile.workEmail,
-    phone: profile.phone,
-
-    company: {
-      id: company._id,
-      name: company.name,
-      website: company.website,
-      domain: company.domain,
-      logoUrl: company.logoUrl,
-      description: company.description,
-      industry: company.industry,
-      companySize: company.companySize,
-      headquarters: company.headquarters,
-      foundedYear: company.foundedYear,
-      isActive: company.isActive,
-    },
-
+    designation,
+    workEmail,
+    phone,
+    company,
+    companyInformation,
     verification: {
-      status: profile.verificationStatus,
+      status: verificationStatus,
       rejectionReason: profile.rejectionReason,
       reviewedAt: profile.reviewedAt,
     },
-
-    createdAt: profile.createdAt,
-    updatedAt: profile.updatedAt,
   };
 };
 
-const updateEmployerProfile = async (userId, payload) => {
+const updateEmployerProfile = async (user, payload) => {
+  const { _id: userId } = user;
+  const { name, designation, phone, companyInformation } = payload;
+
   const session = await mongoose.startSession();
 
   try {
     return await session.withTransaction(async () => {
-      const user = await User.findById(userId).session(session);
-
-      if (!user) {
-        throw createError("User not found", 404);
-      }
-
       const profile = await EmployerProfile.findOne({
         user: userId,
       }).session(session);
@@ -227,83 +213,132 @@ const updateEmployerProfile = async (userId, payload) => {
         throw createError("Employer profile not found", 404);
       }
 
+      const {
+        verificationStatus,
+        updatedAt,
+        companyInformation: existingCompanyInformation,
+      } = profile;
+
       const profileUpdates = {};
 
-      const isNameChanged =
-        payload.name !== undefined && payload.name !== user.name;
+      // Personal information
+      if (designation !== undefined && designation !== profile.designation) {
+        profileUpdates.designation = designation;
+      }
 
-      const isDesignationChanged =
-        payload.designation !== undefined &&
-        payload.designation !== profile.designation;
+      if (phone !== undefined && phone !== profile.phone) {
+        profileUpdates.phone = phone;
+      }
 
-      const isPhoneChanged =
-        payload.phone !== undefined && payload.phone !== profile.phone;
+      // Company information
+      if (companyInformation !== undefined) {
+        const allowedFields = [
+          "name",
+          "website",
+          "industry",
+          "companySize",
+          "headquarters",
+          "foundedYear",
+          "description",
+        ];
 
-      const hasVerificationChanges = isNameChanged || isDesignationChanged;
+        for (const [field, value] of Object.entries(companyInformation)) {
+          if (!allowedFields.includes(field)) {
+            throw createError(`Invalid company field: ${field}`, 400);
+          }
 
-      const hasChanges = hasVerificationChanges || isPhoneChanged;
+          if (value === existingCompanyInformation?.[field]) {
+            continue;
+          }
 
-      if (!hasChanges) {
+          if (verificationStatus !== "rejected") {
+            throw createError(
+              "Company information can only be updated after rejection",
+              403,
+            );
+          }
+
+          profileUpdates[`companyInformation.${field}`] = value;
+
+          if (field === "website") {
+            profileUpdates["companyInformation.domain"] =
+              getCompanyDomain(value);
+          }
+        }
+      }
+
+      // Update name only if changed
+      let isNameChanged = false;
+
+      if (name !== undefined) {
+        const result = await User.updateOne(
+          { _id: userId, name: { $ne: name } },
+          { $set: { name } },
+          { session, runValidators: true },
+        );
+
+        isNameChanged = result.modifiedCount > 0;
+      }
+
+      // No changes
+      if (!isNameChanged && !Object.keys(profileUpdates).length) {
         return {
           id: profile._id,
-          verificationStatus: profile.verificationStatus,
+          verificationStatus,
           updated: false,
           requiresReverification: false,
         };
       }
 
-      // Update user name
-      if (isNameChanged) {
-        user.name = payload.name;
-        await user.save({ session });
-      }
-
-      // Update employer-specific fields
-      if (isDesignationChanged) {
-        profileUpdates.designation = payload.designation;
-      }
-
-      if (isPhoneChanged) {
-        profileUpdates.phone = payload.phone;
-      }
-
-      // Approved employer must be verified again
-      const requiresReverification =
-        profile.verificationStatus === "approved" && hasVerificationChanges;
+      // Check reverification requirement
+      const requiresReverification = verificationStatus === "rejected";
 
       if (requiresReverification) {
-        profileUpdates.verificationStatus = "pending";
-        profileUpdates.rejectionReason = "";
-        profileUpdates.reviewedBy = null;
-        profileUpdates.reviewedAt = null;
+        Object.assign(profileUpdates, {
+          company: null,
+          verificationStatus: "pending",
+          rejectionReason: "",
+          reviewedBy: null,
+          reviewedAt: null,
+        });
       }
 
-      // Refresh review version even for name-only changes
-      profileUpdates.updatedAt = new Date();
-
+      // Update employer profile
       const updatedProfile = await EmployerProfile.findOneAndUpdate(
-        { _id: profile._id },
-        { $set: profileUpdates },
         {
-          new: true,
+          _id: profile._id,
+          verificationStatus,
+          updatedAt,
+        },
+        {
+          $set: {
+            ...profileUpdates,
+            updatedAt: new Date(),
+          },
+        },
+        {
+          returnDocument: "after",
           runValidators: true,
           session,
         },
       );
 
       if (!updatedProfile) {
-        throw createError("Employer profile not found", 404);
+        throw createError(
+          "Profile has changed. Please refresh and try again.",
+          409,
+        );
       }
 
       return {
         id: updatedProfile._id,
-        name: user.name,
         designation: updatedProfile.designation,
         phone: updatedProfile.phone,
+        companyInformation: updatedProfile.companyInformation,
         verificationStatus: updatedProfile.verificationStatus,
+        updatedAt: updatedProfile.updatedAt,
         updated: true,
         requiresReverification,
-        updatedAt: updatedProfile.updatedAt,
       };
     });
   } finally {
@@ -311,64 +346,8 @@ const updateEmployerProfile = async (userId, payload) => {
   }
 };
 
-const resubmitEmployerProfile = async (userId) => {
-  const updatedProfile = await EmployerProfile.findOneAndUpdate(
-    {
-      user: userId,
-      verificationStatus: "rejected",
-    },
-    {
-      $set: {
-        verificationStatus: "pending",
-        rejectionReason: "",
-        reviewedBy: null,
-        reviewedAt: null,
-      },
-    },
-    {
-      new: true,
-      runValidators: true,
-    },
-  )
-    .select(
-      `
-        verificationStatus
-        rejectionReason
-        reviewedAt
-        updatedAt
-      `,
-    )
-    .lean();
-
-  if (!updatedProfile) {
-    const existingProfile = await EmployerProfile.findOne({
-      user: userId,
-    })
-      .select("verificationStatus")
-      .lean();
-
-    if (!existingProfile) {
-      throw createError("Employer profile not found", 404);
-    }
-
-    throw createError(
-      "Only rejected employers can resubmit their profile",
-      409,
-    );
-  }
-
-  return {
-    id: updatedProfile._id,
-    verificationStatus: updatedProfile.verificationStatus,
-    rejectionReason: updatedProfile.rejectionReason,
-    reviewedAt: updatedProfile.reviewedAt,
-    updatedAt: updatedProfile.updatedAt,
-  };
-};
-
 module.exports = {
   registerEmployer,
   getEmployerProfile,
   updateEmployerProfile,
-  resubmitEmployerProfile,
 };

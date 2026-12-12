@@ -3,6 +3,8 @@ const Order = require("../models/order.model");
 const User = require("../models/user.model");
 const Company = require("../models/company.model");
 const EmployerProfile = require("../models/employerProfile.model");
+const { normalizeDomain } = require("../utils/domain.util");
+const { default: mongoose } = require("mongoose");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
@@ -189,13 +191,16 @@ const listEmployers = async ({ page = 1, limit = 10, search = "", status }) => {
       },
     },
     {
-      $unwind: "$company",
+      $unwind: {
+        path: "$company",
+        preserveNullAndEmptyArrays: true,
+      },
     },
   );
 
   // 4. Apply search
-  if (search) {
-    const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (search.trim()) {
+    const escapedSearch = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
     const searchRegex = new RegExp(escapedSearch, "i");
 
@@ -205,6 +210,7 @@ const listEmployers = async ({ page = 1, limit = 10, search = "", status }) => {
           { "user.name": searchRegex },
           { "user.email": searchRegex },
           { "company.name": searchRegex },
+          { "companyInformation.name": searchRegex },
           { designation: searchRegex },
         ],
       },
@@ -240,16 +246,35 @@ const listEmployers = async ({ page = 1, limit = 10, search = "", status }) => {
             },
 
             company: {
-              id: "$company._id",
-              name: "$company.name",
-              website: "$company.website",
-              domain: "$company.domain",
-              industry: "$company.industry",
-              companySize: "$company.companySize",
-              headquarters: "$company.headquarters",
-              isActive: "$company.isActive",
+              $cond: {
+                if: {
+                  $and: [
+                    {
+                      $eq: ["$verificationStatus", "approved"],
+                    },
+                    {
+                      $ne: [{ $ifNull: ["$company._id", null] }, null],
+                    },
+                  ],
+                },
+                then: {
+                  id: "$company._id",
+                  name: "$company.name",
+                  website: "$company.website",
+                  domain: "$company.domain",
+                  industry: "$company.industry",
+                  companySize: "$company.companySize",
+                  headquarters: "$company.headquarters",
+                  foundedYear: "$company.foundedYear",
+                  description: "$company.description",
+                  logoUrl: "$company.logoUrl",
+                  isActive: "$company.isActive",
+                },
+                else: null,
+              },
             },
 
+            companyInformation: 1,
             designation: 1,
             workEmail: 1,
             phone: 1,
@@ -295,79 +320,159 @@ const updateEmployerVerification = async ({
   rejectionReason,
   expectedUpdatedAt,
 }) => {
-  const updatedEmployer = await EmployerProfile.findOneAndUpdate(
-    {
-      _id: employerId,
-      verificationStatus: "pending",
-      updatedAt: expectedUpdatedAt,
-    },
-    {
-      $set: {
-        verificationStatus: status,
-        rejectionReason: status === "rejected" ? rejectionReason : "",
-        reviewedBy: adminId,
-        reviewedAt: new Date(),
-      },
-    },
-    {
-      new: true,
-      runValidators: true,
-    },
-  )
-    .select(
-      `
-        user
-        company
-        verificationStatus
-        rejectionReason
-        reviewedBy
-        reviewedAt
-        updatedAt
-      `,
-    )
-    .lean();
-
-  // Handle unsuccessful update
-  if (!updatedEmployer) {
-    const existingEmployer = await EmployerProfile.findById(employerId)
-      .select("verificationStatus")
-      .lean();
-
-    // Employer does not exist
-    if (!existingEmployer) {
-      const error = new Error("Employer not found");
-      error.statusCode = 404;
-      throw error;
-    }
-
-    // Employer details changed after admin fetched them
-    if (existingEmployer.verificationStatus === "pending") {
-      const error = new Error(
-        "Employer details have changed. Refresh and review again.",
-      );
-      error.statusCode = 409;
-      throw error;
-    }
-
-    // Employer has already been reviewed
-    const error = new Error(
-      `Employer verification is already ${existingEmployer.verificationStatus}`,
-    );
-
-    error.statusCode = 409;
-    throw error;
+  if (!["approved", "rejected"].includes(status)) {
+    throw createError("Invalid verification status", 400);
   }
 
-  return {
-    id: updatedEmployer._id,
-    userId: updatedEmployer.user,
-    companyId: updatedEmployer.company,
-    verificationStatus: updatedEmployer.verificationStatus,
-    rejectionReason: updatedEmployer.rejectionReason,
-    reviewedBy: updatedEmployer.reviewedBy,
-    reviewedAt: updatedEmployer.reviewedAt,
-    updatedAt: updatedEmployer.updatedAt,
-  };
+  if (status === "rejected" && !rejectionReason?.trim()) {
+    throw createError("Rejection reason is required", 400);
+  }
+
+  if (
+    !expectedUpdatedAt ||
+    Number.isNaN(new Date(expectedUpdatedAt).getTime())
+  ) {
+    throw createError("Invalid expectedUpdatedAt", 400);
+  }
+
+  const session = await mongoose.startSession();
+
+  try {
+    return await session.withTransaction(async () => {
+      // 1. Fetch employer profile
+      const employer =
+        await EmployerProfile.findById(employerId).session(session);
+
+      if (!employer) {
+        throw createError("Employer profile not found", 404);
+      }
+
+      const { user, verificationStatus, companyInformation, updatedAt } =
+        employer;
+
+      // 2. Validate verification status
+      if (verificationStatus !== "pending") {
+        throw createError("Only pending employers can be reviewed", 409);
+      }
+
+      // 3. Prevent stale verification
+      if (updatedAt.getTime() !== new Date(expectedUpdatedAt).getTime()) {
+        throw createError(
+          "Employer details have changed. Please refresh and review again.",
+          409,
+        );
+      }
+
+      const verificationUpdates = {
+        verificationStatus: status,
+        rejectionReason: status === "rejected" ? rejectionReason.trim() : "",
+        reviewedBy: adminId,
+        reviewedAt: new Date(),
+        company: null,
+      };
+
+      // 4. Handle approval
+      if (status === "approved") {
+        if (!companyInformation) {
+          throw createError("Company information is missing", 409);
+        }
+
+        const {
+          name,
+          website,
+          industry,
+          companySize,
+          headquarters,
+          foundedYear,
+          description,
+        } = companyInformation;
+
+        const domain = normalizeDomain(website);
+
+        // Find or create company
+        const company = await Company.findOneAndUpdate(
+          { domain },
+          {
+            $setOnInsert: {
+              name,
+              website,
+              domain,
+              industry,
+              companySize,
+              headquarters,
+              foundedYear,
+              description,
+              createdBy: user,
+              isActive: true,
+            },
+          },
+          {
+            upsert: true,
+            returnDocument: "after",
+            runValidators: true,
+            setDefaultsOnInsert: true,
+            session,
+          },
+        );
+
+        if (!company.isActive) {
+          throw createError("Company is inactive", 403);
+        }
+
+        // Assign company reference
+        verificationUpdates.company = company._id;
+      }
+
+      // 5. Update employer verification
+      const updatedEmployer = await EmployerProfile.findOneAndUpdate(
+        {
+          _id: employerId,
+          verificationStatus: "pending",
+          updatedAt: new Date(expectedUpdatedAt),
+        },
+        {
+          $set: verificationUpdates,
+        },
+        {
+          returnDocument: "after",
+          runValidators: true,
+          session,
+        },
+      )
+        .select(
+          `
+              user
+              company
+              verificationStatus
+              rejectionReason
+              reviewedBy
+              reviewedAt
+              updatedAt
+            `,
+        )
+        .lean();
+
+      if (!updatedEmployer) {
+        throw createError(
+          "Employer verification conflict. Please refresh.",
+          409,
+        );
+      }
+
+      return updatedEmployer;
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      throw createError(
+        "Concurrent company creation detected. Please retry.",
+        409,
+      );
+    }
+
+    throw error;
+  } finally {
+    await session.endSession();
+  }
 };
 
 module.exports = {

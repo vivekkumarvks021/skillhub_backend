@@ -224,76 +224,184 @@ const validateEmployerVerification = (req, res, next) => {
   next();
 };
 
-const validateEmployerProfileUpdate = (req, res, next) => {
-  const body = req.body;
+// const validateEmployerProfileUpdate = (req, res, next) => {
+//   const body = req.body;
+
+//   if (!body || typeof body !== "object" || Array.isArray(body)) {
+//     return res.status(400).json({
+//       success: false,
+//       message: "Invalid request body",
+//     });
+//   }
+
+//   const allowedFields = ["name", "designation", "phone"];
+//   const fields = Object.keys(body);
+
+//   const errors = [];
+//   const validatedBody = {};
+
+//   if (!fields.length) {
+//     errors.push("At least one field is required");
+//   }
+
+//   const invalidFields = fields.filter(
+//     (field) => !allowedFields.includes(field),
+//   );
+
+//   console.log("Invalid Fields", invalidFields);
+
+//   if (invalidFields.length) {
+//     errors.push(`Fields cannot be updated: ${invalidFields.join(", ")}`);
+//   }
+
+//   if ("name" in body) {
+//     if (!isValidString(body.name, 2, 100)) {
+//       errors.push("Name must be between 2 and 100 characters");
+//     } else {
+//       validatedBody.name = body.name.trim();
+//     }
+//   }
+
+//   if ("designation" in body) {
+//     if (!isValidString(body.designation, 2, 100)) {
+//       errors.push("Designation must be between 2 and 100 characters");
+//     } else {
+//       validatedBody.designation = body.designation.trim();
+//     }
+//   }
+
+//   if ("phone" in body) {
+//     if (
+//       typeof body.phone !== "string" ||
+//       (body.phone.trim() !== "" && !/^\+?[0-9]{10,15}$/.test(body.phone.trim()))
+//     ) {
+//       errors.push("Invalid phone number");
+//     } else {
+//       validatedBody.phone = body.phone.trim();
+//     }
+//   }
+
+//   if (errors.length) {
+//     return res.status(400).json({
+//       success: false,
+//       message: "Validation failed",
+//       errors,
+//     });
+//   }
+
+//   req.validatedBody = validatedBody;
+//   expectedUpdatedAt: (new Date(expectedUpdatedAt), next());
+// };
+
+const validateUpdateEmployerProfile = (req, res, next) => {
+  const { body } = req;
+
+  const allowedFields = ["name", "designation", "phone", "companyInformation"];
+
+  const allowedCompanyFields = [
+    "name",
+    "website",
+    "industry",
+    "companySize",
+    "headquarters",
+    "foundedYear",
+    "description",
+  ];
+
+  const fail = (message) => {
+    const error = new Error(message);
+    error.statusCode = 400;
+    return next(error);
+  };
 
   if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return res.status(400).json({
-      success: false,
-      message: "Invalid request body",
-    });
+    return fail("Invalid request body");
   }
 
-  const allowedFields = ["name", "designation", "phone"];
-  const fields = Object.keys(body);
-
-  const errors = [];
-  const validatedBody = {};
-
-  if (!fields.length) {
-    errors.push("At least one field is required");
-  }
-
-  const invalidFields = fields.filter(
+  const invalidFields = Object.keys(body).filter(
     (field) => !allowedFields.includes(field),
   );
 
   if (invalidFields.length) {
-    errors.push(`Fields cannot be updated: ${invalidFields.join(", ")}`);
+    return fail(`Fields cannot be updated: ${invalidFields.join(", ")}`);
   }
 
-  if ("name" in body) {
-    if (!isValidString(body.name, 2, 100)) {
-      errors.push("Name must be between 2 and 100 characters");
-    } else {
-      validatedBody.name = body.name.trim();
+  const { name, designation, phone, companyInformation } = body;
+
+  // Validate personal information
+  for (const [field, value] of Object.entries({
+    name,
+    designation,
+    phone,
+  })) {
+    if (value === undefined) continue;
+
+    if (typeof value !== "string" || (field !== "phone" && !value.trim())) {
+      return fail(`Invalid ${field}`);
     }
+
+    body[field] = value.trim();
   }
 
-  if ("designation" in body) {
-    if (!isValidString(body.designation, 2, 100)) {
-      errors.push("Designation must be between 2 and 100 characters");
-    } else {
-      validatedBody.designation = body.designation.trim();
-    }
-  }
-
-  if ("phone" in body) {
+  // Validate company information
+  if (companyInformation !== undefined) {
     if (
-      typeof body.phone !== "string" ||
-      (body.phone.trim() !== "" && !/^\+?[0-9]{10,15}$/.test(body.phone.trim()))
+      !companyInformation ||
+      typeof companyInformation !== "object" ||
+      Array.isArray(companyInformation)
     ) {
-      errors.push("Invalid phone number");
-    } else {
-      validatedBody.phone = body.phone.trim();
+      return fail("Invalid company information");
+    }
+
+    for (const [field, value] of Object.entries(companyInformation)) {
+      if (!allowedCompanyFields.includes(field)) {
+        return fail(`Company field cannot be updated: ${field}`);
+      }
+
+      if (field === "foundedYear") {
+        if (
+          !Number.isInteger(value) ||
+          value < 1800 ||
+          value > new Date().getFullYear()
+        ) {
+          return fail("Invalid founded year");
+        }
+      } else {
+        if (
+          typeof value !== "string" ||
+          (field !== "description" && !value.trim())
+        ) {
+          return fail(`Invalid company ${field}`);
+        }
+
+        companyInformation[field] = value.trim();
+      }
+    }
+
+    const companySizes = [
+      "1-10",
+      "11-50",
+      "51-200",
+      "201-500",
+      "501-1000",
+      "1000+",
+    ];
+
+    if (
+      companyInformation.companySize !== undefined &&
+      !companySizes.includes(companyInformation.companySize)
+    ) {
+      return fail("Invalid company size");
     }
   }
 
-  if (errors.length) {
-    return res.status(400).json({
-      success: false,
-      message: "Validation failed",
-      errors,
-    });
-  }
-
-  req.validatedBody = validatedBody;
-  expectedUpdatedAt: (new Date(expectedUpdatedAt), next());
+  return next();
 };
 
 module.exports = {
   validateEmployerRegistration,
   validateEmployerListQuery,
   validateEmployerVerification,
-  validateEmployerProfileUpdate,
+  // validateEmployerProfileUpdate,
+  validateUpdateEmployerProfile,
 };

@@ -3,6 +3,7 @@ function errorHandler(error, req, res, next) {
     return next(error);
   }
 
+  // MongoDB duplicate key error
   if (error.code === 11000) {
     return res.status(409).json({
       success: false,
@@ -10,6 +11,7 @@ function errorHandler(error, req, res, next) {
     });
   }
 
+  // Invalid JSON request body
   if (error.type === "entity.parse.failed") {
     return res.status(400).json({
       success: false,
@@ -17,13 +19,17 @@ function errorHandler(error, req, res, next) {
     });
   }
 
-  if (error.statusCode === 401) {
-    return res.status(401).json({
+  // Handle custom HTTP errors
+  const statusCode = error.statusCode || error.status || 500;
+
+  if (Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 500) {
+    return res.status(statusCode).json({
       success: false,
       message: error.message,
     });
   }
 
+  // Unexpected server errors
   console.error("Request failed:", error.message);
 
   return res.status(500).json({

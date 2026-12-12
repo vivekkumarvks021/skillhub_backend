@@ -4,7 +4,6 @@ const {
   registerEmployer,
   getEmployerProfile,
   updateEmployerProfile,
-  resubmitEmployerProfile,
 } = require("../controllers/employer.controller");
 const {
   requireVerifiedEmployer,
@@ -12,7 +11,7 @@ const {
 
 const {
   validateEmployerRegistration,
-  validateEmployerProfileUpdate,
+  validateUpdateEmployerProfile,
 } = require("../validators/employer.validator");
 
 const requireAuth = require("../middlewares/auth.middleware");
@@ -29,10 +28,7 @@ router.use(requireAuth, allowRoles("employer"));
 router.get("/profile", getEmployerProfile);
 
 // Update employer profile
-router.patch("/profile", validateEmployerProfileUpdate, updateEmployerProfile);
-
-// Resubmit rejected employer profile
-router.post("/resubmit", resubmitEmployerProfile);
+router.patch("/profile", validateUpdateEmployerProfile, updateEmployerProfile);
 
 router.get("/verify-access", requireVerifiedEmployer, (req, res) => {
   return res.status(200).json({
