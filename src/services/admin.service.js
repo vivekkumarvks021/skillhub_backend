@@ -9,6 +9,12 @@ const { default: mongoose } = require("mongoose");
 const DAY_MS = 24 * 60 * 60 * 1000;
 const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
 
+const createError = (message, statusCode) => {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+};
+
 function buildUserFilter(search) {
   if (!search) return {};
 

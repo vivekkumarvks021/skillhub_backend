@@ -9,6 +9,7 @@ const cartRoutes = require("./routes/cart.routes");
 const orderRoutes = require("./routes/order.routes");
 const wishlistRoutes = require("./routes/wishlist.routes");
 const employerRoutes = require("./routes/employer.route");
+const professionalProfileRouter = require("./routes/professionalProfile.route");
 const cors = require("cors");
 const app = express();
 
@@ -37,6 +38,7 @@ app.use("/api/cart", cartRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/employers", employerRoutes);
 app.use("/api/wishlist", wishlistRoutes);
+app.use("/api/connect/profile", professionalProfileRouter);
 app.use(errorHandler);
 
 module.exports = app;
