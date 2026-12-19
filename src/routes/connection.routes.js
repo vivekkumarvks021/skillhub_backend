@@ -2,6 +2,13 @@ const express = require("express");
 
 const {
   sendConnectionRequestController,
+  getReceivedConnectionRequestsController,
+  getSentConnectionRequestsController,
+  acceptConnectionRequestController,
+  rejectConnectionRequestController,
+  withdrawConnectionRequestController,
+  discoverPeopleController,
+  getMutualConnectionsController,
 } = require("../controllers/connection.controller");
 
 const {
@@ -20,5 +27,17 @@ router.post(
   validateConnectionRequest,
   sendConnectionRequestController,
 );
+
+router.get("/requests/received", getReceivedConnectionRequestsController);
+
+router.get("/requests/sent", getSentConnectionRequestsController);
+
+router.patch("/requests/:id/accept", acceptConnectionRequestController);
+
+router.patch("/requests/:id/reject", rejectConnectionRequestController);
+
+router.patch("/requests/:id/withdraw", withdrawConnectionRequestController);
+router.get("/people", discoverPeopleController);
+router.get("/mutual/:userId", getMutualConnectionsController);
 
 module.exports = router;
