@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const Connection = require("../models/connection.model");
 const User = require("../models/user.model");
 const BlockedUser = require("../models/blockedUser.model");
+const ProfessionalProfile = require("../models/professionalProfile.model");
 
 const {
   CONNECTION_STATUS,
@@ -215,6 +216,79 @@ const getConnectionUserFilter = (userId) => ({
   $or: [{ requester: userId }, { recipient: userId }],
 });
 
+// ==================== Professional Profile Helpers ====================
+
+const NETWORK_PROFILE_FIELDS = {
+  _id: 0,
+  user: 1,
+  headline: 1,
+  profileImageUrl: 1,
+  location: 1,
+  skills: 1,
+  openToWork: 1,
+  "experience.designation": 1,
+  "experience.companyName": 1,
+  "experience.isCurrentlyWorking": 1,
+  "experience.startDate": 1,
+};
+
+const formatNetworkProfile = (profile) => {
+  if (!profile) {
+    return null;
+  }
+
+  const currentExperience = (profile.experience || [])
+    .filter((item) => item.isCurrentlyWorking)
+    .sort((a, b) => new Date(b.startDate) - new Date(a.startDate))[0];
+
+  return {
+    headline: profile.headline,
+    profileImageUrl: profile.profileImageUrl || "",
+    location: profile.location,
+    skills: profile.skills || [],
+    openToWork: profile.openToWork || false,
+    currentExperience: currentExperience
+      ? {
+          designation: currentExperience.designation,
+          companyName: currentExperience.companyName,
+        }
+      : null,
+  };
+};
+
+const getNetworkProfiles = async (userIds = []) => {
+  const validUserIds = [...new Set(userIds.filter(Boolean).map(String))];
+
+  if (!validUserIds.length) {
+    return new Map();
+  }
+
+  const profiles = await ProfessionalProfile.find({
+    user: { $in: validUserIds },
+    isPublic: true,
+  })
+    .select(NETWORK_PROFILE_FIELDS)
+    .lean();
+
+  return new Map(
+    profiles.map((profile) => [
+      String(profile.user),
+      formatNetworkProfile(profile),
+    ]),
+  );
+};
+
+const attachNetworkProfile = (user, profileMap) => {
+  if (!user) {
+    return null;
+  }
+
+  return {
+    ...user,
+    profile: profileMap.get(String(user._id)) || null,
+  };
+};
+
 // ==================== Send Connection Request ====================
 
 const sendConnectionRequest = async (requesterId, recipientId) => {
@@ -363,8 +437,20 @@ const getConnectionRequests = async (userId, direction, options = {}) => {
     Connection.countDocuments(filter),
   ]);
 
+  const userField = isReceived ? "requester" : "recipient";
+
+  const profileMap = await getNetworkProfiles(
+    requests.map((request) => request[userField]?._id),
+  );
+
+  const data = requests.map((request) => ({
+    ...request,
+
+    [userField]: attachNetworkProfile(request[userField], profileMap),
+  }));
+
   return {
-    requests,
+    requests: data,
     pagination: getPaginationMeta(page, limit, total),
   };
 };
@@ -498,19 +584,25 @@ const getMyConnections = async (userId, options = {}) => {
     Connection.countDocuments(filter),
   ]);
 
-  const data = connections.map((connection) => {
+  const getOtherUser = (connection) => {
     const isRequester = String(connection.requester?._id) === String(userId);
 
-    return {
-      _id: connection._id,
+    return isRequester ? connection.recipient : connection.requester;
+  };
 
-      user: isRequester ? connection.recipient : connection.requester,
+  const profileMap = await getNetworkProfiles(
+    connections.map((connection) => getOtherUser(connection)?._id),
+  );
 
-      status: connection.status,
-      connectedAt: connection.respondedAt,
-      updatedAt: connection.updatedAt,
-    };
-  });
+  const data = connections.map((connection) => ({
+    _id: connection._id,
+
+    user: attachNetworkProfile(getOtherUser(connection), profileMap),
+
+    status: connection.status,
+    connectedAt: connection.respondedAt,
+    updatedAt: connection.updatedAt,
+  }));
 
   return {
     connections: data,
@@ -568,22 +660,26 @@ const discoverPeople = async (userId, options = {}) => {
 
   const { search = "", role = "" } = options;
 
-  // 1. Validate search
+  // 1. Validate parameters
+  if (!mongoose.isObjectIdOrHexString(userId)) {
+    throw createError("Invalid user ID", 400);
+  }
+
   if (typeof search !== "string" || search.length > 100) {
     throw createError("Invalid search parameter", 400);
   }
 
-  // 2. Validate role
   const allowedRoles = ["developer", "employer"];
 
   if (role !== "" && !allowedRoles.includes(role)) {
     throw createError("Invalid role filter", 400);
   }
 
-  // 3. Get blocked user IDs
+  userId = new mongoose.Types.ObjectId(userId);
+
+  // 2. Prepare user filter
   const blockedUserIds = await getBlockedUserIds(userId);
 
-  // 4. Prepare user filter
   const filter = {
     _id: {
       $nin: [userId, ...blockedUserIds],
@@ -591,30 +687,83 @@ const discoverPeople = async (userId, options = {}) => {
     role: role || { $in: allowedRoles },
   };
 
+  // 3. Prepare aggregation
+  const pipeline = [
+    {
+      $match: filter,
+    },
+    {
+      $project: {
+        _id: 1,
+        name: 1,
+        role: 1,
+      },
+    },
+    {
+      $lookup: {
+        from: ProfessionalProfile.collection.name,
+        localField: "_id",
+        foreignField: "user",
+        pipeline: [
+          {
+            $match: {
+              isPublic: true,
+            },
+          },
+          {
+            $project: NETWORK_PROFILE_FIELDS,
+          },
+        ],
+        as: "profile",
+      },
+    },
+    {
+      $set: {
+        profile: {
+          $ifNull: [{ $arrayElemAt: ["$profile", 0] }, null],
+        },
+      },
+    },
+  ];
+
+  // 4. Search across user and professional profile
   if (search.trim()) {
     const escapedSearch = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-    filter.name = {
-      $regex: escapedSearch,
-      $options: "i",
-    };
+    const searchRegex = new RegExp(escapedSearch, "i");
+
+    pipeline.push({
+      $match: {
+        $or: [
+          { name: searchRegex },
+          { "profile.headline": searchRegex },
+          { "profile.skills": searchRegex },
+          { "profile.location": searchRegex },
+        ],
+      },
+    });
   }
 
-  // 5. Get paginated users
-  const [users, total] = await Promise.all([
-    User.find(filter)
-      .select("_id name role")
-      .sort({ name: 1, _id: 1 })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
+  // 5. Apply pagination and total count
+  pipeline.push({
+    $facet: {
+      data: [
+        { $sort: { name: 1, _id: 1 } },
+        { $skip: skip },
+        { $limit: limit },
+      ],
+      metadata: [{ $count: "total" }],
+    },
+  });
 
-    User.countDocuments(filter),
-  ]);
+  const [result] = await User.aggregate(pipeline);
+
+  const users = result?.data || [];
+  const total = result?.metadata?.[0]?.total || 0;
 
   const userIds = users.map((user) => user._id);
 
-  // 6. Get active connections for current page
+  // 6. Get active connections
   const connections = await Connection.find({
     status: {
       $in: [CONNECTION_STATUS.PENDING, CONNECTION_STATUS.ACCEPTED],
@@ -646,7 +795,7 @@ const discoverPeople = async (userId, options = {}) => {
     connectionMap.set(String(otherUserId), connection);
   });
 
-  // 8. Attach relationship status
+  // 8. Prepare final response
   const people = users.map((user) => {
     const connection = connectionMap.get(String(user._id));
 
@@ -666,6 +815,7 @@ const discoverPeople = async (userId, options = {}) => {
 
     return {
       ...user,
+      profile: formatNetworkProfile(user.profile),
       connection: {
         _id: connection?._id || null,
         status: relationshipStatus,
@@ -812,8 +962,14 @@ const getMutualConnections = async (userId, targetUserId, options = {}) => {
 
   const total = result?.metadata?.[0]?.total || 0;
 
+  const users = result?.data || [];
+
+  const profileMap = await getNetworkProfiles(users.map((user) => user._id));
+
   return {
-    mutualConnections: result?.data || [],
+    mutualConnections: users.map((user) =>
+      attachNetworkProfile(user, profileMap),
+    ),
     pagination: getPaginationMeta(page, limit, total),
   };
 };

@@ -12,13 +12,15 @@ const {
   blockUserController,
   getBlockedUsersController,
   unblockUserController,
+  getMyConnectionsController,
+  removeConnectionController,
 } = require("../controllers/connection.controller");
 
 const {
   validateConnectionRequest,
 } = require("../validators/connection.validator");
 
-const { requireAuth } = require("../middlewares/auth.middleware");
+const requireAuth = require("../middlewares/auth.middleware");
 const allowRoles = require("../middlewares/role.middleware");
 
 const router = express.Router();
@@ -46,6 +48,10 @@ router.get("/mutual/:userId", getMutualConnectionsController);
 router.post("/blocks", blockUserController);
 
 router.get("/blocks", getBlockedUsersController);
+
+router.get("/connections", getMyConnectionsController);
+
+router.delete("/connections/:id", removeConnectionController);
 
 router.delete("/blocks/:userId", unblockUserController);
 

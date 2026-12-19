@@ -7,6 +7,10 @@ const {
   blockUser,
   unblockUser,
   getBlockedUsers,
+  discoverPeople,
+  updateConnectionRequestStatus,
+  getMyConnections,
+  removeConnection,
 } = require("../services/connection.service");
 
 const sendConnectionRequestController = async (req, res, next) => {
@@ -108,6 +112,8 @@ const withdrawConnectionRequestController = createConnectionActionController(
 
 const discoverPeopleController = async (req, res, next) => {
   try {
+    console.log("Authenticated user ID:", req.user?._id);
+
     const { page, limit, search, role } = req.query;
 
     const result = await discoverPeople(req.user._id, {
@@ -124,6 +130,7 @@ const discoverPeopleController = async (req, res, next) => {
       pagination: result.pagination,
     });
   } catch (error) {
+    console.error(error.stack);
     next(error);
   }
 };
@@ -201,6 +208,44 @@ const getBlockedUsersController = async (req, res, next) => {
   }
 };
 
+const getMyConnectionsController = async (req, res, next) => {
+  try {
+    const { page, limit } = req.query;
+
+    const result = await getMyConnections(req.user._id, { page, limit });
+
+    return res.status(200).json({
+      success: true,
+      message: "Connections fetched successfully",
+      data: result.connections,
+      pagination: result.pagination,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const removeConnectionController = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { expectedUpdatedAt } = req.query;
+
+    const connection = await removeConnection(
+      req.user._id,
+      id,
+      expectedUpdatedAt,
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Connection removed successfully",
+      data: connection,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   sendConnectionRequestController,
   getReceivedConnectionRequestsController,
@@ -213,4 +258,6 @@ module.exports = {
   blockUserController,
   unblockUserController,
   getBlockedUsersController,
+  getMyConnectionsController,
+  removeConnectionController,
 };
