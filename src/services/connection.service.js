@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const Connection = require("../models/connection.model");
 const User = require("../models/user.model");
+const BlockedUser = require("../models/blockedUser.model");
 
 const {
   CONNECTION_STATUS,
@@ -15,6 +16,147 @@ const createError = (message, statusCode) => {
   const error = new Error(message);
   error.statusCode = statusCode;
   return error;
+};
+
+const isBlockedBetweenUsers = async (userId1, userId2) => {
+  const blocked = await BlockedUser.exists({
+    $or: [
+      {
+        blockedBy: userId1,
+        blockedUser: userId2,
+      },
+      {
+        blockedBy: userId2,
+        blockedUser: userId1,
+      },
+    ],
+  });
+
+  return Boolean(blocked);
+};
+
+const getBlockedUserIds = async (userId) => {
+  const blockedUsers = await BlockedUser.find({
+    $or: [{ blockedBy: userId }, { blockedUser: userId }],
+  })
+    .select("blockedBy blockedUser")
+    .lean();
+
+  const userIds = blockedUsers.map((item) => {
+    const isBlockedByMe = String(item.blockedBy) === String(userId);
+
+    return String(isBlockedByMe ? item.blockedUser : item.blockedBy);
+  });
+
+  return [...new Set(userIds)].map((id) => new mongoose.Types.ObjectId(id));
+};
+
+const clearConnectionForBlockedPair = async (userId, targetUserId) => {
+  const connectionKey = generateConnectionKey(userId, targetUserId);
+
+  await Connection.updateOne(
+    {
+      connectionKey,
+      status: {
+        $in: [CONNECTION_STATUS.PENDING, CONNECTION_STATUS.ACCEPTED],
+      },
+    },
+    {
+      $set: {
+        status: CONNECTION_STATUS.REMOVED,
+      },
+    },
+    {
+      runValidators: true,
+    },
+  );
+};
+
+const blockUser = async (userId, targetUserId) => {
+  if (
+    !mongoose.isObjectIdOrHexString(userId) ||
+    !mongoose.isObjectIdOrHexString(targetUserId)
+  ) {
+    throw createError("Invalid user ID", 400);
+  }
+
+  userId = new mongoose.Types.ObjectId(userId);
+  targetUserId = new mongoose.Types.ObjectId(targetUserId);
+
+  if (userId.equals(targetUserId)) {
+    throw createError("You cannot block yourself", 400);
+  }
+
+  const targetUser = await User.exists({
+    _id: targetUserId,
+    role: { $in: ["developer", "employer"] },
+  });
+
+  if (!targetUser) {
+    throw createError("User not found", 404);
+  }
+
+  try {
+    await BlockedUser.updateOne(
+      {
+        blockedBy: userId,
+        blockedUser: targetUserId,
+      },
+      {
+        $setOnInsert: {
+          blockedBy: userId,
+          blockedUser: targetUserId,
+        },
+      },
+      {
+        upsert: true,
+        runValidators: true,
+      },
+    );
+  } catch (error) {
+    if (error.code !== 11000) {
+      throw error;
+    }
+  }
+
+  await clearConnectionForBlockedPair(userId, targetUserId);
+
+  return {
+    blockedUser: targetUserId,
+  };
+};
+
+const unblockUser = async (userId, targetUserId) => {
+  if (
+    !mongoose.isObjectIdOrHexString(userId) ||
+    !mongoose.isObjectIdOrHexString(targetUserId)
+  ) {
+    throw createError("Invalid user ID", 400);
+  }
+
+  userId = new mongoose.Types.ObjectId(userId);
+  targetUserId = new mongoose.Types.ObjectId(targetUserId);
+
+  const filter = {
+    blockedBy: userId,
+    blockedUser: targetUserId,
+  };
+
+  const existingBlock = await BlockedUser.exists(filter);
+
+  if (!existingBlock) {
+    return {
+      blockedUser: targetUserId,
+    };
+  }
+
+  await clearConnectionForBlockedPair(userId, targetUserId);
+
+  await BlockedUser.deleteOne(filter);
+
+  return {
+    blockedUser: targetUserId,
+  };
 };
 
 const getPaginationOptions = ({ page = 1, limit = 10 } = {}) => {
@@ -104,6 +246,12 @@ const sendConnectionRequest = async (requesterId, recipientId) => {
     throw createError("Recipient not found", 404);
   }
 
+  const isBlocked = await isBlockedBetweenUsers(requesterId, recipientId);
+
+  if (isBlocked) {
+    throw createError("Connection request is not allowed", 403);
+  }
+
   // 4. Generate unique connection key
   const connectionKey = generateConnectionKey(requesterId, recipientId);
 
@@ -189,8 +337,15 @@ const getConnectionRequests = async (userId, direction, options = {}) => {
 
   const isReceived = direction === "received";
 
+  const blockedUserIds = await getBlockedUserIds(userId);
+
   const filter = {
     [isReceived ? "recipient" : "requester"]: userId,
+
+    [isReceived ? "requester" : "recipient"]: {
+      $nin: blockedUserIds,
+    },
+
     status: CONNECTION_STATUS.PENDING,
   };
 
@@ -238,7 +393,7 @@ const updateConnectionRequestStatus = async (
 
   const updatedAt = parseExpectedUpdatedAt(expectedUpdatedAt);
 
-  // Allowed status transitions
+  // 1. Allowed status transitions
   const allowedStatuses = [
     CONNECTION_STATUS.ACCEPTED,
     CONNECTION_STATUS.REJECTED,
@@ -249,11 +404,30 @@ const updateConnectionRequestStatus = async (
     throw createError("Invalid connection status", 400);
   }
 
-  // Determine authorized user
+  // 2. Determine authorized user
   const authorizedField =
     status === CONNECTION_STATUS.WITHDRAWN ? "requester" : "recipient";
 
-  // Atomically update connection request
+  // 3. Check block status before accepting request
+  if (status === CONNECTION_STATUS.ACCEPTED) {
+    const pendingConnection = await Connection.findOne({
+      _id: connectionId,
+      recipient: userId,
+      status: CONNECTION_STATUS.PENDING,
+      updatedAt,
+    })
+      .select("requester")
+      .lean();
+
+    if (
+      pendingConnection &&
+      (await isBlockedBetweenUsers(userId, pendingConnection.requester))
+    ) {
+      throw createError("Connection action is not allowed", 403);
+    }
+  }
+
+  // 4. Atomically update connection request
   const connection = await Connection.findOneAndUpdate(
     {
       _id: connectionId,
@@ -277,7 +451,7 @@ const updateConnectionRequestStatus = async (
     return connection;
   }
 
-  // Identify update failure
+  // 5. Identify update failure
   const existingConnection = await Connection.findOne({
     _id: connectionId,
     ...getConnectionUserFilter(userId),
@@ -302,9 +476,14 @@ const updateConnectionRequestStatus = async (
 const getMyConnections = async (userId, options = {}) => {
   const { page, limit, skip } = getPaginationOptions(options);
 
+  const blockedUserIds = await getBlockedUserIds(userId);
+
   const filter = {
     status: CONNECTION_STATUS.ACCEPTED,
     ...getConnectionUserFilter(userId),
+
+    requester: { $nin: blockedUserIds },
+    recipient: { $nin: blockedUserIds },
   };
 
   const [connections, total] = await Promise.all([
@@ -401,9 +580,14 @@ const discoverPeople = async (userId, options = {}) => {
     throw createError("Invalid role filter", 400);
   }
 
-  // 3. Prepare user filter
+  // 3. Get blocked user IDs
+  const blockedUserIds = await getBlockedUserIds(userId);
+
+  // 4. Prepare user filter
   const filter = {
-    _id: { $ne: userId },
+    _id: {
+      $nin: [userId, ...blockedUserIds],
+    },
     role: role || { $in: allowedRoles },
   };
 
@@ -416,7 +600,7 @@ const discoverPeople = async (userId, options = {}) => {
     };
   }
 
-  // 4. Get paginated users
+  // 5. Get paginated users
   const [users, total] = await Promise.all([
     User.find(filter)
       .select("_id name role")
@@ -430,7 +614,7 @@ const discoverPeople = async (userId, options = {}) => {
 
   const userIds = users.map((user) => user._id);
 
-  // 5. Get active connections for current page
+  // 6. Get active connections for current page
   const connections = await Connection.find({
     status: {
       $in: [CONNECTION_STATUS.PENDING, CONNECTION_STATUS.ACCEPTED],
@@ -449,7 +633,7 @@ const discoverPeople = async (userId, options = {}) => {
     .select("_id requester recipient status updatedAt")
     .lean();
 
-  // 6. Create connection lookup map
+  // 7. Create connection lookup map
   const connectionMap = new Map();
 
   connections.forEach((connection) => {
@@ -462,7 +646,7 @@ const discoverPeople = async (userId, options = {}) => {
     connectionMap.set(String(otherUserId), connection);
   });
 
-  // 7. Attach relationship status
+  // 8. Attach relationship status
   const people = users.map((user) => {
     const connection = connectionMap.get(String(user._id));
 
@@ -524,9 +708,22 @@ const getMutualConnections = async (userId, targetUserId, options = {}) => {
     throw createError("User not found", 404);
   }
 
+  // 3. Check block status between users
+  if (await isBlockedBetweenUsers(userId, targetUserId)) {
+    throw createError("Mutual connections are unavailable", 403);
+  }
+
+  // 4. Get blocked user IDs for both users
+  const [myBlockedIds, targetBlockedIds] = await Promise.all([
+    getBlockedUserIds(userId),
+    getBlockedUserIds(targetUserId),
+  ]);
+
   const userIds = [userId, targetUserId];
 
-  // 3. Find mutual connections
+  const excludedUserIds = [...userIds, ...myBlockedIds, ...targetBlockedIds];
+
+  // 5. Find mutual connections
   const [result] = await Connection.aggregate([
     {
       $match: {
@@ -547,10 +744,12 @@ const getMutualConnections = async (userId, targetUserId, options = {}) => {
       },
     },
 
-    // Exclude both selected users
+    // Exclude selected users and blocked users
     {
       $match: {
-        connectedUser: { $nin: userIds },
+        connectedUser: {
+          $nin: excludedUserIds,
+        },
       },
     },
 
@@ -619,6 +818,30 @@ const getMutualConnections = async (userId, targetUserId, options = {}) => {
   };
 };
 
+const getBlockedUsers = async (userId, options = {}) => {
+  const { page, limit, skip } = getPaginationOptions(options);
+
+  const filter = {
+    blockedBy: userId,
+  };
+
+  const [blockedUsers, total] = await Promise.all([
+    BlockedUser.find(filter)
+      .populate("blockedUser", "name role")
+      .sort({ createdAt: -1, _id: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+
+    BlockedUser.countDocuments(filter),
+  ]);
+
+  return {
+    blockedUsers,
+    pagination: getPaginationMeta(page, limit, total),
+  };
+};
+
 // ==================== Exports ====================
 
 module.exports = {
@@ -630,4 +853,9 @@ module.exports = {
   removeConnection,
   discoverPeople,
   getMutualConnections,
+  blockUser,
+  unblockUser,
+  getBlockedUsers,
+  isBlockedBetweenUsers,
+  getBlockedUserIds,
 };

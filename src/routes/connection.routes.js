@@ -9,6 +9,9 @@ const {
   withdrawConnectionRequestController,
   discoverPeopleController,
   getMutualConnectionsController,
+  blockUserController,
+  getBlockedUsersController,
+  unblockUserController,
 } = require("../controllers/connection.controller");
 
 const {
@@ -39,5 +42,11 @@ router.patch("/requests/:id/reject", rejectConnectionRequestController);
 router.patch("/requests/:id/withdraw", withdrawConnectionRequestController);
 router.get("/people", discoverPeopleController);
 router.get("/mutual/:userId", getMutualConnectionsController);
+
+router.post("/blocks", blockUserController);
+
+router.get("/blocks", getBlockedUsersController);
+
+router.delete("/blocks/:userId", unblockUserController);
 
 module.exports = router;

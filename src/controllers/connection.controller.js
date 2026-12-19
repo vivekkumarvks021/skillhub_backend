@@ -4,6 +4,9 @@ const {
   getReceivedConnectionRequests,
   getSentConnectionRequests,
   getMutualConnections,
+  blockUser,
+  unblockUser,
+  getBlockedUsers,
 } = require("../services/connection.service");
 
 const sendConnectionRequestController = async (req, res, next) => {
@@ -146,6 +149,58 @@ const getMutualConnectionsController = async (req, res, next) => {
   }
 };
 
+const blockUserController = async (req, res, next) => {
+  try {
+    const { userId } = req.body || {};
+
+    const result = await blockUser(req.user._id, userId);
+
+    return res.status(200).json({
+      success: true,
+      message: "User blocked successfully",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const unblockUserController = async (req, res, next) => {
+  try {
+    const { userId } = req.params;
+
+    const result = await unblockUser(req.user._id, userId);
+
+    return res.status(200).json({
+      success: true,
+      message: "User unblocked successfully",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getBlockedUsersController = async (req, res, next) => {
+  try {
+    const { page, limit } = req.query;
+
+    const result = await getBlockedUsers(req.user._id, {
+      page,
+      limit,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Blocked users fetched successfully",
+      data: result.blockedUsers,
+      pagination: result.pagination,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   sendConnectionRequestController,
   getReceivedConnectionRequestsController,
@@ -155,4 +210,7 @@ module.exports = {
   withdrawConnectionRequestController,
   discoverPeopleController,
   getMutualConnectionsController,
+  blockUserController,
+  unblockUserController,
+  getBlockedUsersController,
 };
