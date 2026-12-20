@@ -61,6 +61,22 @@ const conversationSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+
+    membershipVersion: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
+
+    deletedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
   },
   {
     timestamps: true,
