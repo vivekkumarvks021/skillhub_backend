@@ -3,10 +3,15 @@ const cookieParser = require("cookie-parser");
 
 const socketAuthMiddleware = require("./middlewares/socketAuth.middleware");
 
-const { getUserRoom } = require("./utils/socketRooms.utils");
+const {
+  registerSocketRateLimitMiddleware,
+} = require("./middlewares/socketRateLimit.middleware");
+
+const { getUserRoom, getSessionRoom } = require("./utils/socketRooms.utils");
 
 const {
   validateSocketSession,
+  validateSocketSessionRevocation,
   registerSocketSessionExpiry,
 } = require("./utils/socketSession.utils");
 
@@ -20,7 +25,6 @@ const { registerReceiptHandlers } = require("./handlers/receipt.handler");
 
 const { registerTypingHandlers } = require("./handlers/typing.handler");
 
-// NEW: Presence handler
 const { registerPresenceHandlers } = require("./handlers/presence.handler");
 
 let io = null;
@@ -80,28 +84,43 @@ const initializeSocketServer = (httpServer) => {
       // 6. Generate personal user room
       const userRoom = getUserRoom(user._id);
 
-      // 7. Join personal room
-      await socket.join(userRoom);
+      // 7. Generate session-specific room
+      const sessionRoom = getSessionRoom(socket.data.sessionId);
 
-      // 8. Recheck session
+      // 8. Join session-specific room
+      await socket.join(sessionRoom);
+
+      // 9. Verify persistent session revocation
+      await validateSocketSessionRevocation(socket);
+
+      // 10. Recheck session
       validateSocketSession(socket);
 
-      // 9. Register conversation handlers
+      // 11. Join personal user room
+      await socket.join(userRoom);
+
+      // 12. Recheck session
+      validateSocketSession(socket);
+
+      // 13. Register socket rate limit middleware
+      registerSocketRateLimitMiddleware(socket);
+
+      // 14. Register conversation handlers
       registerConversationHandlers(socket);
 
-      // 10. Register message handlers
+      // 15. Register message handlers
       registerMessageHandlers(io, socket);
 
-      // 11. Register receipt handlers
+      // 16. Register receipt handlers
       registerReceiptHandlers(io, socket);
 
-      // 12. Register typing handlers
+      // 17. Register typing handlers
       registerTypingHandlers(io, socket);
 
-      // 13. Register presence handlers
+      // 18. Register presence handlers
       registerPresenceHandlers(io, socket);
 
-      // 14. Notify client that socket is ready
+      // 19. Notify client that socket is ready
       socket.emit("session:ready", {
         userId: user._id,
       });

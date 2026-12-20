@@ -6,7 +6,7 @@ const socketAuthMiddleware = async (socket, next) => {
     const token = socket.request.cookies?.token;
 
     // 2. Authenticate session
-    const { user, expiresAt } = await authenticateSession(token);
+    const { user, sessionId, expiresAt } = await authenticateSession(token);
 
     // 3. Validate allowed roles
     const allowedRoles = ["developer", "employer"];
@@ -37,8 +37,11 @@ const socketAuthMiddleware = async (socket, next) => {
       role: user.role,
     };
 
+    // 6. Store session information
+    socket.data.sessionId = sessionId;
     socket.data.expiresAt = expiresAt;
 
+    // 7. Allow socket connection
     next();
   } catch (error) {
     const statusCode = [401, 403].includes(error.statusCode)
