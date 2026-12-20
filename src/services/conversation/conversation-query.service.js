@@ -65,6 +65,7 @@ const getMyConversations = async (userId, options = {}) => {
     {
       $unwind: "$conversation",
     },
+
     {
       $match: {
         "conversation.deletedAt": null,
@@ -203,6 +204,7 @@ const getMyConversations = async (userId, options = {}) => {
                     createdAt: 1,
                     deletedAt: 1,
 
+                    // Hide deleted message content
                     content: {
                       $cond: [
                         {
@@ -210,6 +212,21 @@ const getMyConversations = async (userId, options = {}) => {
                         },
                         null,
                         "$content",
+                      ],
+                    },
+
+                    // NEW: Count message attachments
+                    attachmentCount: {
+                      $cond: [
+                        {
+                          $ne: [{ $ifNull: ["$deletedAt", null] }, null],
+                        },
+                        0,
+                        {
+                          $size: {
+                            $ifNull: ["$attachments", []],
+                          },
+                        },
                       ],
                     },
                   },
@@ -279,7 +296,10 @@ const getMyConversations = async (userId, options = {}) => {
                 {
                   $match: {
                     "messageData.deletedAt": null,
-                    "messageData.sender": { $ne: userId },
+
+                    "messageData.sender": {
+                      $ne: userId,
+                    },
 
                     $expr: {
                       $and: [
@@ -389,9 +409,16 @@ const getMyConversations = async (userId, options = {}) => {
       lastMessage: item.lastMessage
         ? {
             _id: item.lastMessage._id,
+
             content: item.lastMessage.content,
+
+            // NEW: Attachment count for preview
+            attachmentCount: item.lastMessage.attachmentCount || 0,
+
             sender: item.lastMessageSender || null,
+
             isDeleted: Boolean(item.lastMessage.deletedAt),
+
             createdAt: item.lastMessage.createdAt,
           }
         : null,

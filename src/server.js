@@ -2,7 +2,7 @@ require("dotenv").config();
 
 const app = require("./app");
 const connectDB = require("./config/db");
-
+const { startAttachmentCleanupJob } = require("./jobs/attachmentCleanup.job");
 const PORT = process.env.PORT || 5001;
 
 if (!process.env.JWT_SECRET) {
@@ -12,6 +12,7 @@ if (!process.env.JWT_SECRET) {
 async function startServer() {
   try {
     await connectDB();
+    startAttachmentCleanupJob();
 
     app.listen(PORT, () => {
       console.log(`SkillHub API running at http://localhost:${PORT}`);

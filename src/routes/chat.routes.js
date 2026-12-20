@@ -16,9 +16,32 @@ const {
   getMyConversationsController,
 } = require("../controllers/conversation.controller");
 
+const {
+  uploadMessageAttachmentController,
+  downloadMessageAttachmentController,
+} = require("../controllers/messageAttachment.controller");
+
+const {
+  authorizeChatUpload,
+  uploadChatAttachment,
+  validateChatAttachment,
+} = require("../middlewares/chatUpload.middleware");
+
+const {
+  updateMessageReceiptsController,
+  markConversationAsReadController,
+  getMessageInfoController,
+} = require("../controllers/messageReceipt.controller");
+
 const requireAuth = require("../middlewares/auth.middleware");
 const allowRoles = require("../middlewares/role.middleware");
-const { sendMessageController } = require("../controllers/message.controller");
+const {
+  sendMessageController,
+  getMessagesController,
+  editMessageController,
+  deleteMessageController,
+  searchMessagesController,
+} = require("../controllers/message.controller");
 
 const router = express.Router();
 
@@ -65,5 +88,31 @@ router.delete("/conversations/:id", deleteGroupConversationController);
 router.get("/conversations", getMyConversationsController);
 
 router.post("/conversations/:id/messages", sendMessageController);
+router.get("/conversations/:id/messages", getMessagesController);
+router.patch("/conversations/:id/messages/:messageId", editMessageController);
+router.delete(
+  "/conversations/:id/messages/:messageId",
+  deleteMessageController,
+);
+router.get("/conversations/:id/messages/search", searchMessagesController);
+router.patch("/conversations/:id/receipts", updateMessageReceiptsController);
+router.patch("/conversations/:id/read", markConversationAsReadController);
+router.get(
+  "/conversations/:id/messages/:messageId/receipts",
+  getMessageInfoController,
+);
+
+router.post(
+  "/conversations/:id/attachments",
+  authorizeChatUpload,
+  uploadChatAttachment,
+  validateChatAttachment,
+  uploadMessageAttachmentController,
+);
+
+router.get(
+  "/conversations/:id/attachments/:attachmentId/download",
+  downloadMessageAttachmentController,
+);
 
 module.exports = router;

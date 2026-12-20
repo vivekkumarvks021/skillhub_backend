@@ -1,6 +1,9 @@
 const mongoose = require("mongoose");
 
-const { CHAT_LIMITS } = require("../constants/chat.constants");
+const {
+  CHAT_LIMITS,
+  CHAT_ATTACHMENT_LIMITS,
+} = require("../constants/chat.constants");
 
 const messageSchema = new mongoose.Schema(
   {
@@ -28,9 +31,40 @@ const messageSchema = new mongoose.Schema(
 
     content: {
       type: String,
-      required: true,
       trim: true,
-      maxlength: CHAT_LIMITS.MAX_MESSAGE_LENGTH,
+      maxlength: 4000,
+      default: "",
+      required: function () {
+        return !this.attachments?.length;
+      },
+    },
+
+    attachments: {
+      type: [
+        {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "MessageAttachment",
+        },
+      ],
+
+      default: [],
+
+      immutable: true,
+
+      validate: [
+        {
+          validator: (attachments) =>
+            attachments.length <= CHAT_ATTACHMENT_LIMITS.MAX_FILES_PER_MESSAGE,
+
+          message: "Maximum attachment limit exceeded",
+        },
+        {
+          validator: (attachments) =>
+            new Set(attachments.map(String)).size === attachments.length,
+
+          message: "Duplicate attachments are not allowed",
+        },
+      ],
     },
 
     replyTo: {
