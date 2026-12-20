@@ -6,6 +6,23 @@ const {
   searchMessages,
 } = require("../services/message.service");
 
+const { getIO } = require("../socket/socket.server");
+
+const {
+  publishMessageCreated,
+  publishMessageMutation,
+} = require("../socket/events/message.events");
+
+// ==================== Event Publishing Helper ====================
+
+const publishRestMessageMutation = async (message, eventName) => {
+  try {
+    await publishMessageMutation(getIO(), message, eventName);
+  } catch (error) {
+    console.error("Message event publishing failed:", error.message);
+  }
+};
+
 // ==================== Send Message Controller ====================
 
 const sendMessageController = async (req, res, next) => {
@@ -13,7 +30,17 @@ const sendMessageController = async (req, res, next) => {
     const userId = req.user._id;
     const { id } = req.params;
 
+    // Execute message service
     const result = await sendMessage(userId, id, req.body);
+
+    // Publish new message event
+    if (result.created) {
+      try {
+        await publishMessageCreated(getIO(), result);
+      } catch (error) {
+        console.error("Message event publishing failed:", error.message);
+      }
+    }
 
     return res.status(result.created ? 201 : 200).json({
       success: true,
@@ -65,10 +92,14 @@ const editMessageController = async (req, res, next) => {
 
     const { content, expectedUpdatedAt } = req.body || {};
 
+    // Execute message edit service
     const message = await editMessage(userId, id, messageId, {
       content,
       expectedUpdatedAt,
     });
+
+    // Publish updated message
+    await publishRestMessageMutation(message, "message:updated");
 
     return res.status(200).json({
       success: true,
@@ -90,12 +121,16 @@ const deleteMessageController = async (req, res, next) => {
 
     const { expectedUpdatedAt } = req.body || {};
 
+    // Execute message delete service
     const message = await deleteMessage(
       userId,
       id,
       messageId,
       expectedUpdatedAt,
     );
+
+    // Publish deleted message
+    await publishRestMessageMutation(message, "message:deleted");
 
     return res.status(200).json({
       success: true,

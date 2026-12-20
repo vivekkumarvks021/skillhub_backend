@@ -1,4 +1,5 @@
 const { CONNECTION_STATUS } = require("../constants/connection.constants");
+
 const {
   sendConnectionRequest,
   getReceivedConnectionRequests,
@@ -13,12 +14,42 @@ const {
   removeConnection,
 } = require("../services/connection.service");
 
+const { getIO } = require("../socket/socket.server");
+
+const {
+  publishConnectionRelationshipUpdate,
+} = require("../socket/events/connection.events");
+
+// ==================== Helpers ====================
+
+const getOtherConnectionUserId = (userId, connection) => {
+  const isRequester = String(connection.requester) === String(userId);
+
+  return isRequester ? connection.recipient : connection.requester;
+};
+
+const publishRelationshipUpdateSafely = async (userId, targetUserId) => {
+  try {
+    const io = getIO();
+
+    await publishConnectionRelationshipUpdate(io, userId, targetUserId);
+  } catch (error) {
+    console.error("Failed to publish relationship update:", error.message);
+  }
+};
+
+// ==================== Send Connection Request ====================
+
 const sendConnectionRequestController = async (req, res, next) => {
   try {
     const requesterId = req.user._id;
+
     const { recipientId } = req.body;
 
     const connection = await sendConnectionRequest(requesterId, recipientId);
+
+    // Notify both users
+    await publishRelationshipUpdateSafely(requesterId, connection.recipient);
 
     return res.status(200).json({
       success: true,
@@ -29,6 +60,8 @@ const sendConnectionRequestController = async (req, res, next) => {
     next(error);
   }
 };
+
+// ==================== Get Received Requests ====================
 
 const getReceivedConnectionRequestsController = async (req, res, next) => {
   try {
@@ -50,6 +83,8 @@ const getReceivedConnectionRequestsController = async (req, res, next) => {
   }
 };
 
+// ==================== Get Sent Requests ====================
+
 const getSentConnectionRequestsController = async (req, res, next) => {
   try {
     const { page, limit } = req.query;
@@ -70,11 +105,15 @@ const getSentConnectionRequestsController = async (req, res, next) => {
   }
 };
 
+// ==================== Connection Action Controller ====================
+
 const createConnectionActionController = (status, message) => {
   return async (req, res, next) => {
     try {
       const userId = req.user._id;
+
       const { id } = req.params;
+
       const { expectedUpdatedAt } = req.body || {};
 
       const connection = await updateConnectionRequestStatus(
@@ -83,6 +122,12 @@ const createConnectionActionController = (status, message) => {
         status,
         expectedUpdatedAt,
       );
+
+      // Identify other participant
+      const targetUserId = getOtherConnectionUserId(userId, connection);
+
+      // Notify both users about relationship change
+      await publishRelationshipUpdateSafely(userId, targetUserId);
 
       return res.status(200).json({
         success: true,
@@ -95,25 +140,31 @@ const createConnectionActionController = (status, message) => {
   };
 };
 
+// ==================== Accept Connection Request ====================
+
 const acceptConnectionRequestController = createConnectionActionController(
   CONNECTION_STATUS.ACCEPTED,
   "Connection request accepted successfully",
 );
+
+// ==================== Reject Connection Request ====================
 
 const rejectConnectionRequestController = createConnectionActionController(
   CONNECTION_STATUS.REJECTED,
   "Connection request rejected successfully",
 );
 
+// ==================== Withdraw Connection Request ====================
+
 const withdrawConnectionRequestController = createConnectionActionController(
   CONNECTION_STATUS.WITHDRAWN,
   "Connection request withdrawn successfully",
 );
 
+// ==================== Discover People ====================
+
 const discoverPeopleController = async (req, res, next) => {
   try {
-    console.log("Authenticated user ID:", req.user?._id);
-
     const { page, limit, search, role } = req.query;
 
     const result = await discoverPeople(req.user._id, {
@@ -130,14 +181,16 @@ const discoverPeopleController = async (req, res, next) => {
       pagination: result.pagination,
     });
   } catch (error) {
-    console.error(error.stack);
     next(error);
   }
 };
 
+// ==================== Get Mutual Connections ====================
+
 const getMutualConnectionsController = async (req, res, next) => {
   try {
     const { userId } = req.params;
+
     const { page, limit } = req.query;
 
     const result = await getMutualConnections(req.user._id, userId, {
@@ -156,11 +209,19 @@ const getMutualConnectionsController = async (req, res, next) => {
   }
 };
 
+// ==================== Block User ====================
+
 const blockUserController = async (req, res, next) => {
   try {
-    const { userId } = req.body || {};
+    const currentUserId = req.user._id;
 
-    const result = await blockUser(req.user._id, userId);
+    const { userId: targetUserId } = req.body || {};
+
+    const result = await blockUser(currentUserId, targetUserId);
+
+    // Revoke direct chat room access
+    // and notify affected users
+    await publishRelationshipUpdateSafely(currentUserId, result.blockedUser);
 
     return res.status(200).json({
       success: true,
@@ -172,11 +233,18 @@ const blockUserController = async (req, res, next) => {
   }
 };
 
+// ==================== Unblock User ====================
+
 const unblockUserController = async (req, res, next) => {
   try {
-    const { userId } = req.params;
+    const currentUserId = req.user._id;
 
-    const result = await unblockUser(req.user._id, userId);
+    const { userId: targetUserId } = req.params;
+
+    const result = await unblockUser(currentUserId, targetUserId);
+
+    // Refresh relationship status on affected devices
+    await publishRelationshipUpdateSafely(currentUserId, result.blockedUser);
 
     return res.status(200).json({
       success: true,
@@ -187,6 +255,8 @@ const unblockUserController = async (req, res, next) => {
     next(error);
   }
 };
+
+// ==================== Get Blocked Users ====================
 
 const getBlockedUsersController = async (req, res, next) => {
   try {
@@ -208,11 +278,16 @@ const getBlockedUsersController = async (req, res, next) => {
   }
 };
 
+// ==================== Get My Connections ====================
+
 const getMyConnectionsController = async (req, res, next) => {
   try {
     const { page, limit } = req.query;
 
-    const result = await getMyConnections(req.user._id, { page, limit });
+    const result = await getMyConnections(req.user._id, {
+      page,
+      limit,
+    });
 
     return res.status(200).json({
       success: true,
@@ -225,16 +300,24 @@ const getMyConnectionsController = async (req, res, next) => {
   }
 };
 
+// ==================== Remove Connection ====================
+
 const removeConnectionController = async (req, res, next) => {
   try {
+    const userId = req.user._id;
+
     const { id } = req.params;
+
     const { expectedUpdatedAt } = req.query;
 
-    const connection = await removeConnection(
-      req.user._id,
-      id,
-      expectedUpdatedAt,
-    );
+    const connection = await removeConnection(userId, id, expectedUpdatedAt);
+
+    // Identify other participant
+    const targetUserId = getOtherConnectionUserId(userId, connection);
+
+    // Revoke direct chat room access
+    // and notify both users
+    await publishRelationshipUpdateSafely(userId, targetUserId);
 
     return res.status(200).json({
       success: true,
@@ -245,6 +328,8 @@ const removeConnectionController = async (req, res, next) => {
     next(error);
   }
 };
+
+// ==================== Exports ====================
 
 module.exports = {
   sendConnectionRequestController,

@@ -1,57 +1,27 @@
-const jwt = require("jsonwebtoken");
-const User = require("../models/user.model");
+const { authenticateSession } = require("../services/authSession.service");
 
 async function requireAuth(req, res, next) {
-  const token = req.cookies?.token;
-
-  if (!token) {
-    return res.status(401).json({
-      success: false,
-      message: "Please log in to continue",
-    });
-  }
-
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET, {
-      algorithms: ["HS256"],
-    });
+    // 1. Extract JWT from cookie
+    const token = req.cookies?.token;
 
-    if (
-      typeof decoded !== "object" ||
-      typeof decoded.userId !== "string" ||
-      !/^[a-fA-F0-9]{24}$/.test(decoded.userId)
-    ) {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid session. Please log in again.",
-      });
-    }
+    // 2. Authenticate session
+    const { user } = await authenticateSession(token);
 
-    const user = await User.findById(decoded.userId).select(
-      "_id name email role createdAt",
-    );
-
-    if (!user) {
-      return res.status(401).json({
-        success: false,
-        message: "Account no longer exists. Please log in again.",
-      });
-    }
-
+    // 3. Attach authenticated user to request
     req.user = user;
+
     next();
   } catch (error) {
-    if (
-      error.name === "TokenExpiredError" ||
-      error.name === "JsonWebTokenError" ||
-      error.name === "NotBeforeError"
-    ) {
+    // 4. Handle authentication errors
+    if (error.statusCode === 401) {
       return res.status(401).json({
         success: false,
-        message: "Invalid or expired session. Please log in again.",
+        message: error.message,
       });
     }
 
+    // 5. Forward unexpected errors
     next(error);
   }
 }

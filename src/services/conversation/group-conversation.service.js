@@ -240,7 +240,21 @@ const deleteGroupConversation = async (userId, conversationId) => {
         throw createError("Group conversation not found", 404);
       }
 
-      // 2. Deactivate all active memberships
+      // 2. Fetch active members before deactivation
+      const activeMembers = await ConversationMember.find({
+        conversation: conversation._id,
+        leftAt: null,
+      })
+        .select("user")
+        .session(session)
+        .lean();
+
+      // 3. Prepare affected user IDs
+      const affectedUserIds = [
+        ...new Set(activeMembers.map((member) => String(member.user))),
+      ];
+
+      // 4. Deactivate all active memberships
       const membershipsResult = await ConversationMember.updateMany(
         {
           conversation: conversation._id,
@@ -257,12 +271,15 @@ const deleteGroupConversation = async (userId, conversationId) => {
         },
       );
 
-      // 3. Return result
+      // 5. Return result
       return {
         conversationId: conversation._id,
         deletedAt,
         deletedBy: userId,
         deactivatedMembersCount: membershipsResult.modifiedCount,
+
+        // Required for real-time event publishing
+        affectedUserIds,
       };
     },
   );
