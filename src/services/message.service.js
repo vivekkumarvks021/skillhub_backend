@@ -523,8 +523,8 @@ const sendMessage = async (userId, conversationId, payload = {}) => {
           message.toObject(),
           session,
         ),
-        recipientIds,
         created: true,
+        recipientIds: recipientIds.map(String),
       };
     });
   } catch (error) {

@@ -125,12 +125,12 @@ const initializeSocketServer = (httpServer) => {
         userId: user._id,
       });
 
-      console.log("Socket connected:", {
-        socketId: socket.id,
-        userId: user._id,
-        role: user.role,
-        room: userRoom,
-      });
+      //   console.log("Socket connected:", {
+      //     socketId: socket.id,
+      //     userId: user._id,
+      //     role: user.role,
+      //     room: userRoom,
+      //   });
     } catch (error) {
       console.error("Unable to initialize socket:", error.message);
 

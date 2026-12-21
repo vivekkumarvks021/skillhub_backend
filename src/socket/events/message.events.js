@@ -118,7 +118,13 @@ const publishMessageCreated = async (
     const rooms = members.map((member) => getUserRoom(member.user));
 
     // 6. Broadcast new message
-    broadcastMessageEvent(io, rooms, "message:new", message, excludeSocketId);
+    broadcastMessageEvent(
+      io,
+      rooms,
+      "message:created",
+      message,
+      excludeSocketId,
+    );
   } catch (error) {
     console.error("Message creation event failed:", error.message);
   }
@@ -193,7 +199,13 @@ const publishMessageMutation = async (
     }
 
     // 6. Broadcast message mutation
-    broadcastMessageEvent(io, rooms, eventName, message, excludeSocketId);
+    broadcastMessageEvent(
+      io,
+      rooms,
+      "message:created",
+      message,
+      excludeSocketId,
+    );
   } catch (error) {
     console.error("Message mutation event failed:", error.message);
   }

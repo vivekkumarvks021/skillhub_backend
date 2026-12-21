@@ -1,15 +1,20 @@
 const mongoose = require("mongoose");
 
 const Conversation = require("../models/conversation.model");
+const ConversationMember = require("../models/conversationMember.model");
 const Message = require("../models/message.model");
 const MessageReceipt = require("../models/messageReceipt.model");
 const User = require("../models/user.model");
+
 const {
   CONVERSATION_TYPE,
   MESSAGE_RECEIPT_STATUS,
 } = require("../constants/chat.constants");
 
-const { validateConversationAccess } = require("./conversation.service");
+const {
+  validateConversationAccess,
+  validateDirectChatAccess,
+} = require("./conversation.service");
 
 // ==================== Helpers ====================
 
@@ -33,6 +38,8 @@ const getReceiptStatus = (receipt) => {
 
   return MESSAGE_RECEIPT_STATUS.SENT;
 };
+
+// ==================== Format Receipt Summary ====================
 
 const formatReceiptSummary = (summary = {}) => {
   const { totalRecipients = 0, deliveredCount = 0, readCount = 0 } = summary;
@@ -257,6 +264,8 @@ const updateMessageReceipts = async (
   }
 };
 
+// ==================== Mark Conversation As Read ====================
+
 const markConversationAsRead = async (
   userId,
   conversationId,
@@ -311,7 +320,9 @@ const markConversationAsRead = async (
       // 4. Find reference message
       const anchorMessage = await Message.findOne({
         _id: upToMessageId,
+
         conversation: conversationId,
+
         createdAt: {
           $gte: membership.joinedAt,
         },
@@ -335,6 +346,7 @@ const markConversationAsRead = async (
             readAt: null,
           },
         },
+
         {
           $lookup: {
             from: Message.collection.name,
@@ -343,17 +355,23 @@ const markConversationAsRead = async (
             as: "message",
           },
         },
+
         {
           $unwind: "$message",
         },
+
         {
           $match: {
             "message.conversation": conversationId,
+
             "message.sender": { $ne: userId },
+
             "message.deletedAt": null,
+
             "message.createdAt": {
               $gte: membership.joinedAt,
             },
+
             $or: [
               {
                 "message.createdAt": {
@@ -362,6 +380,7 @@ const markConversationAsRead = async (
               },
               {
                 "message.createdAt": anchorMessage.createdAt,
+
                 "message._id": {
                   $lte: anchorMessage._id,
                 },
@@ -369,9 +388,11 @@ const markConversationAsRead = async (
             ],
           },
         },
+
         {
           $limit: batchSize + 1,
         },
+
         {
           $project: {
             _id: 1,
@@ -382,15 +403,21 @@ const markConversationAsRead = async (
 
       // 6. Check whether more unread messages exist
       const hasMore = unreadReceipts.length > batchSize;
+
       const receipts = unreadReceipts.slice(0, batchSize);
 
       const receiptIds = receipts.map((receipt) => receipt._id);
 
       // 7. Prepare receipt filter
       const receiptFilter = {
-        _id: { $in: receiptIds },
+        _id: {
+          $in: receiptIds,
+        },
+
         conversation: conversationId,
+
         user: userId,
+
         readAt: null,
       };
 
@@ -430,11 +457,17 @@ const markConversationAsRead = async (
       // 10. Prepare response
       result = {
         conversationId,
+
         upToMessageId,
+
         newlyDeliveredCount: deliveryResult.modifiedCount,
+
         newlyReadCount: readResult.modifiedCount,
+
         hasMore,
+
         readAt: readResult.modifiedCount > 0 ? now : null,
+
         updatedMessageIds: receipts.map((receipt) => receipt.messageId),
       };
     });
@@ -444,6 +477,8 @@ const markConversationAsRead = async (
     await session.endSession();
   }
 };
+
+// ==================== Get Message Info ====================
 
 const getMessageInfo = async (userId, conversationId, messageId) => {
   // 1. Validate IDs
@@ -468,8 +503,11 @@ const getMessageInfo = async (userId, conversationId, messageId) => {
   // 3. Find visible message
   const message = await Message.findOne({
     _id: messageId,
+
     conversation: conversationId,
+
     deletedAt: null,
+
     createdAt: {
       $gte: membership.joinedAt,
     },
@@ -499,7 +537,10 @@ const getMessageInfo = async (userId, conversationId, messageId) => {
 
   const users = recipientIds.length
     ? await User.find({
-        _id: { $in: recipientIds },
+        _id: {
+          $in: recipientIds,
+        },
+
         role: {
           $in: ["developer", "employer"],
         },
@@ -571,10 +612,250 @@ const getMessageInfo = async (userId, conversationId, messageId) => {
   };
 };
 
+// ==================== Get Pending Message Deliveries ====================
+// NEW: Used for offline-to-online delivery synchronization
+
+const getPendingMessageDeliveries = async (
+  userId,
+  { limit = 50, cursor = null } = {},
+) => {
+  // 1. Validate user ID
+  if (!mongoose.isObjectIdOrHexString(userId)) {
+    throw createError("Invalid user ID", 400);
+  }
+
+  userId = new mongoose.Types.ObjectId(userId);
+
+  // 2. Validate pagination
+  limit = Number(limit);
+
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw createError("Invalid pagination limit", 400);
+  }
+
+  if (
+    cursor !== null &&
+    (typeof cursor !== "string" || !mongoose.isObjectIdOrHexString(cursor))
+  ) {
+    throw createError("Invalid receipt cursor", 400);
+  }
+
+  // 3. Find undelivered receipts
+  const filter = {
+    user: userId,
+
+    deliveredAt: null,
+  };
+
+  if (cursor) {
+    filter._id = {
+      $gt: new mongoose.Types.ObjectId(cursor),
+    };
+  }
+
+  const receipts = await MessageReceipt.find(filter)
+    .select("_id conversation message")
+    .sort({ _id: 1 })
+    .limit(limit + 1)
+    .lean();
+
+  const hasMore = receipts.length > limit;
+
+  const paginatedReceipts = receipts.slice(0, limit);
+
+  // Base cursor on scanned receipts, not filtered deliveries
+  const nextCursor = hasMore
+    ? String(paginatedReceipts[paginatedReceipts.length - 1]._id)
+    : null;
+
+  const pagination = {
+    limit,
+    hasMore,
+    nextCursor,
+  };
+
+  // No pending deliveries
+  if (!paginatedReceipts.length) {
+    return {
+      deliveries: [],
+      pagination,
+    };
+  }
+
+  // 4. Collect conversation and message IDs
+  const conversationIds = [
+    ...new Set(
+      paginatedReceipts.map((receipt) => String(receipt.conversation)),
+    ),
+  ];
+
+  const messageIds = paginatedReceipts.map((receipt) => receipt.message);
+
+  // 5. Fetch conversations, messages and active memberships
+  const [conversations, messages, memberships] = await Promise.all([
+    Conversation.find({
+      _id: {
+        $in: conversationIds,
+      },
+
+      deletedAt: null,
+    })
+      .select("_id type conversationKey")
+      .lean(),
+
+    Message.find({
+      _id: {
+        $in: messageIds,
+      },
+
+      sender: {
+        $ne: userId,
+      },
+
+      deletedAt: null,
+    })
+      .select("_id conversation sender createdAt")
+      .lean(),
+
+    ConversationMember.find({
+      conversation: {
+        $in: conversationIds,
+      },
+
+      user: userId,
+
+      leftAt: null,
+    })
+      .select("conversation joinedAt")
+      .lean(),
+  ]);
+
+  // 6. Prepare lookup maps
+  const conversationMap = new Map(
+    conversations.map((conversation) => [
+      String(conversation._id),
+      conversation,
+    ]),
+  );
+
+  const messageMap = new Map(
+    messages.map((message) => [String(message._id), message]),
+  );
+
+  const membershipMap = new Map(
+    memberships.map((membership) => [
+      String(membership.conversation),
+      membership,
+    ]),
+  );
+
+  const directAccessMap = new Map();
+
+  const deliveries = [];
+
+  // 7. Verify pending receipt eligibility
+  for (const receipt of paginatedReceipts) {
+    const conversationId = String(receipt.conversation);
+
+    const conversation = conversationMap.get(conversationId);
+
+    const message = messageMap.get(String(receipt.message));
+
+    const membership = membershipMap.get(conversationId);
+
+    // Skip deleted conversations, deleted messages
+    // and inactive memberships
+    if (!conversation || !message || !membership) {
+      continue;
+    }
+
+    // Verify message belongs to conversation
+    if (String(message.conversation) !== conversationId) {
+      continue;
+    }
+
+    // Validate membership and message dates
+    if (!membership.joinedAt || !message.createdAt) {
+      continue;
+    }
+
+    const joinedAt = new Date(membership.joinedAt).getTime();
+
+    const createdAt = new Date(message.createdAt).getTime();
+
+    // Exclude messages created before joining the group
+    if (
+      !Number.isFinite(joinedAt) ||
+      !Number.isFinite(createdAt) ||
+      createdAt < joinedAt
+    ) {
+      continue;
+    }
+
+    // ==================== Direct Conversation ====================
+
+    if (conversation.type === CONVERSATION_TYPE.DIRECT) {
+      const accessKey = `${conversationId}:${String(message.sender)}`;
+
+      // Avoid repeatedly checking access for same participant
+      if (!directAccessMap.has(accessKey)) {
+        try {
+          const connectionKey = await validateDirectChatAccess(
+            userId,
+            message.sender,
+          );
+
+          directAccessMap.set(
+            accessKey,
+            connectionKey === conversation.conversationKey,
+          );
+        } catch (error) {
+          if (![403, 404, 409].includes(error.statusCode)) {
+            throw error;
+          }
+
+          directAccessMap.set(accessKey, false);
+        }
+      }
+
+      // Skip blocked or disconnected participants
+      if (!directAccessMap.get(accessKey)) {
+        continue;
+      }
+    } else if (conversation.type !== CONVERSATION_TYPE.GROUP) {
+      continue;
+    }
+
+    // 8. Add eligible pending delivery
+    deliveries.push({
+      conversationId,
+
+      messageId: String(message._id),
+
+      senderId: String(message.sender),
+    });
+  }
+
+  // 9. Return paginated pending deliveries
+  return {
+    deliveries,
+
+    pagination,
+  };
+};
+
+// ==================== Exports ====================
+
 module.exports = {
   getReceiptStatus,
-  updateMessageReceipts,
-  markConversationAsRead,
+
   formatReceiptSummary,
+
+  updateMessageReceipts,
+
+  markConversationAsRead,
+
   getMessageInfo,
+
+  getPendingMessageDeliveries,
 };

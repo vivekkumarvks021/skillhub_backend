@@ -31,6 +31,7 @@ const {
   updateMessageReceiptsController,
   markConversationAsReadController,
   getMessageInfoController,
+  getPendingMessageDeliveriesController,
 } = require("../controllers/messageReceipt.controller");
 
 const requireAuth = require("../middlewares/auth.middleware");
@@ -114,5 +115,9 @@ router.get(
   "/conversations/:id/attachments/:attachmentId/download",
   downloadMessageAttachmentController,
 );
+
+// ==================== Pending Message Deliveries ====================
+
+router.get("/receipts/pending", getPendingMessageDeliveriesController);
 
 module.exports = router;

@@ -2,6 +2,7 @@ const {
   updateMessageReceipts,
   markConversationAsRead,
   getMessageInfo,
+  getPendingMessageDeliveries,
 } = require("../services/messageReceipt.service");
 
 const { getIO } = require("../socket/socket.server");
@@ -97,8 +98,36 @@ const getMessageInfoController = async (req, res, next) => {
   }
 };
 
+// ==================== Get Pending Message Deliveries ====================
+
+const getPendingMessageDeliveriesController = async (req, res, next) => {
+  try {
+    const userId = req.user._id;
+
+    const { limit, cursor } = req.query;
+
+    const result = await getPendingMessageDeliveries(userId, {
+      limit,
+      cursor,
+    });
+
+    return res.status(200).json({
+      success: true,
+
+      message: "Pending message deliveries fetched successfully",
+
+      data: result.deliveries,
+
+      pagination: result.pagination,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   updateMessageReceiptsController,
   markConversationAsReadController,
   getMessageInfoController,
+  getPendingMessageDeliveriesController,
 };
