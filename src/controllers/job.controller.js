@@ -79,10 +79,38 @@ const closeJobController = async (req, res, next) => {
   }
 };
 
+const getPublishedJobsController = async (req, res, next) => {
+  try {
+    const data = await getPublishedJobs(req.query);
+
+    res.status(200).json({
+      success: true,
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getJobDetailsController = async (req, res, next) => {
+  try {
+    const job = await getJobDetails(req.params.jobId);
+
+    res.status(200).json({
+      success: true,
+      data: job,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   createJobController,
   getEmployerJobsController,
   updateJobController,
   publishJobController,
   closeJobController,
+  getPublishedJobsController,
+  getJobDetailsController,
 };

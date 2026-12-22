@@ -1,12 +1,35 @@
 const Job = require("../models/job.model");
 const EmployerProfile = require("../models/employerProfile.model");
 
-const { JOB_STATUS } = require("../constants/job.constants");
+const {
+  JOB_STATUS,
+  JOB_EMPLOYMENT_TYPE,
+  JOB_WORK_MODE,
+} = require("../constants/job.constants");
 
 const createHttpError = (message, statusCode) => {
   const error = new Error(message);
   error.statusCode = statusCode;
   return error;
+};
+
+const getPublishedJobFilter = () => ({
+  status: JOB_STATUS.PUBLISHED,
+  $or: [
+    { applicationDeadline: null },
+    { applicationDeadline: { $gt: new Date() } },
+  ],
+});
+
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const formatPublicJob = (job) => {
+  const { salary, ...fields } = job;
+
+  return {
+    ...fields,
+    salary: salary?.isDisclosed ? salary : null,
+  };
 };
 
 const getApprovedEmployer = async (userId) => {
@@ -225,10 +248,136 @@ const closeJob = async (userId, jobId) => {
   return job;
 };
 
+const getPublishedJobs = async ({
+  page = 1,
+  limit = 12,
+  search = "",
+  employmentType,
+  workMode,
+  location = "",
+  experience,
+} = {}) => {
+  page = Math.max(1, parseInt(page, 10) || 1);
+  limit = Math.min(100, Math.max(1, parseInt(limit, 10) || 12));
+
+  const filter = getPublishedJobFilter();
+
+  if (typeof search !== "string" || search.length > 100) {
+    throw createHttpError("Invalid search value", 400);
+  }
+
+  if (search.trim()) {
+    const regex = {
+      $regex: escapeRegex(search.trim()),
+      $options: "i",
+    };
+
+    filter.$and = [
+      {
+        $or: [{ title: regex }, { skills: regex }],
+      },
+    ];
+  }
+
+  if (employmentType) {
+    if (!Object.values(JOB_EMPLOYMENT_TYPE).includes(employmentType)) {
+      throw createHttpError("Invalid employment type", 400);
+    }
+
+    filter.employmentType = employmentType;
+  }
+
+  if (workMode) {
+    if (!Object.values(JOB_WORK_MODE).includes(workMode)) {
+      throw createHttpError("Invalid work mode", 400);
+    }
+
+    filter.workMode = workMode;
+  }
+
+  if (typeof location !== "string" || location.length > 150) {
+    throw createHttpError("Invalid location", 400);
+  }
+
+  if (location.trim()) {
+    filter.location = {
+      $regex: escapeRegex(location.trim()),
+      $options: "i",
+    };
+  }
+
+  if (experience !== undefined) {
+    if (
+      typeof experience !== "string" ||
+      !experience.trim() ||
+      !Number.isFinite(Number(experience)) ||
+      Number(experience) < 0
+    ) {
+      throw createHttpError("Invalid experience", 400);
+    }
+
+    const years = Number(experience);
+
+    filter["experience.min"] = { $lte: years };
+    filter["experience.max"] = { $gte: years };
+  }
+
+  const [jobs, total] = await Promise.all([
+    Job.find(filter)
+      .select(
+        "company title skills employmentType workMode location experience salary vacancies publishedAt applicationDeadline",
+      )
+      .populate("company", "name logoUrl industry")
+      .sort({ publishedAt: -1, _id: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+
+    Job.countDocuments(filter),
+  ]);
+
+  return {
+    jobs: jobs.map(formatPublicJob),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  };
+};
+
+const getJobDetails = async (jobId) => {
+  if (!/^[a-fA-F0-9]{24}$/.test(jobId)) {
+    throw createHttpError("Invalid job ID", 400);
+  }
+
+  const job = await Job.findOne({
+    _id: jobId,
+    ...getPublishedJobFilter(),
+  })
+    .select(
+      "company title description skills employmentType workMode location experience salary vacancies publishedAt applicationDeadline",
+    )
+    .populate(
+      "company",
+      "name logoUrl industry website description headquarters companySize",
+    )
+    .lean();
+
+  if (!job) {
+    throw createHttpError("Job not found or unavailable", 404);
+  }
+
+  return formatPublicJob(job);
+};
+
 module.exports = {
   createJob,
   getEmployerJobs,
   updateJob,
   publishJob,
   closeJob,
+  getPublishedJobs,
+  getJobDetails,
 };
