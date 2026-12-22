@@ -16,6 +16,11 @@ const {
   getJobApplicantsController,
   updateApplicationStatusController,
 } = require("../controllers/jobApplication.controller");
+const {
+  saveJobController,
+  unsaveJobController,
+  getSavedJobsController,
+} = require("../controllers/savedJob.controller");
 
 const {
   validateJobApplication,
@@ -31,7 +36,7 @@ const jobRouter = express.Router();
 jobRouter.use(requireAuth);
 
 // Developer routes
-jobRouter.use(["/browse", "/applications"], allowRoles("developer"));
+jobRouter.use(["/browse", "/applications", "/saved"], allowRoles("developer"));
 
 jobRouter.get("/browse", getPublishedJobsController);
 jobRouter.get("/browse/:jobId", getJobDetailsController);
@@ -53,6 +58,10 @@ jobRouter.patch(
   "/:jobId/applications/:applicationId/status",
   updateApplicationStatusController,
 );
+
+jobRouter.get("/saved", getSavedJobsController);
+jobRouter.post("/saved/:jobId", saveJobController);
+jobRouter.delete("/saved/:jobId", unsaveJobController);
 
 // Employer routes
 jobRouter.use(allowRoles("employer"));

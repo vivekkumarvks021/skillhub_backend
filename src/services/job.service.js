@@ -12,6 +12,8 @@ const {
   getApprovedEmployer,
   getOwnedJobFilter,
 } = require("../utils/job.utils");
+const SavedJob = require("../models/savedJob.model");
+const JobApplication = require("../models/jobApplication.model");
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -22,6 +24,45 @@ const formatPublicJob = (job) => {
     ...fields,
     salary: salary?.isDisclosed ? salary : null,
   };
+};
+
+const attachJobViewerState = async (userId, jobs) => {
+  if (!jobs.length) return [];
+
+  const jobIds = jobs.map((job) => job._id);
+
+  const [savedJobs, applications] = await Promise.all([
+    SavedJob.find({
+      user: userId,
+      job: { $in: jobIds },
+    })
+      .select("job")
+      .lean(),
+
+    JobApplication.find({
+      applicant: userId,
+      job: { $in: jobIds },
+    })
+      .select("job status")
+      .lean(),
+  ]);
+
+  const savedJobIds = new Set(savedJobs.map((item) => String(item.job)));
+
+  const applicationMap = new Map(
+    applications.map((item) => [String(item.job), item.status]),
+  );
+
+  return jobs.map((job) => {
+    const jobId = String(job._id);
+
+    return {
+      ...formatPublicJob(job),
+      isSaved: savedJobIds.has(jobId),
+      hasApplied: applicationMap.has(jobId),
+      applicationStatus: applicationMap.get(jobId) ?? null,
+    };
+  });
 };
 
 const createJob = async (userId, jobData) => {
@@ -211,15 +252,18 @@ const closeJob = async (userId, jobId) => {
   return job;
 };
 
-const getPublishedJobs = async ({
-  page = 1,
-  limit = 12,
-  search = "",
-  employmentType,
-  workMode,
-  location = "",
-  experience,
-} = {}) => {
+const getPublishedJobs = async (
+  userId,
+  {
+    page = 1,
+    limit = 12,
+    search = "",
+    employmentType,
+    workMode,
+    location = "",
+    experience,
+  } = {},
+) => {
   page = Math.max(1, parseInt(page, 10) || 1);
   limit = Math.min(100, Math.max(1, parseInt(limit, 10) || 12));
 
@@ -300,7 +344,7 @@ const getPublishedJobs = async ({
   ]);
 
   return {
-    jobs: jobs.map(formatPublicJob),
+    jobs: await attachJobViewerState(userId, jobs),
     pagination: {
       page,
       limit,
@@ -310,7 +354,7 @@ const getPublishedJobs = async ({
   };
 };
 
-const getJobDetails = async (jobId) => {
+const getJobDetails = async (userId, jobId) => {
   if (!/^[a-fA-F0-9]{24}$/.test(jobId)) {
     throw createHttpError("Invalid job ID", 400);
   }
@@ -332,7 +376,9 @@ const getJobDetails = async (jobId) => {
     throw createHttpError("Job not found or unavailable", 404);
   }
 
-  return formatPublicJob(job);
+  const [result] = await attachJobViewerState(userId, [job]);
+
+  return result;
 };
 
 module.exports = {

@@ -4,6 +4,8 @@ const {
   updateJob,
   publishJob,
   closeJob,
+  getJobDetails,
+  getPublishedJobs,
 } = require("../services/job.service");
 
 const createJobController = async (req, res, next) => {
@@ -81,7 +83,7 @@ const closeJobController = async (req, res, next) => {
 
 const getPublishedJobsController = async (req, res, next) => {
   try {
-    const data = await getPublishedJobs(req.query);
+    const data = await getPublishedJobs(req.user._id, req.query);
 
     res.status(200).json({
       success: true,
@@ -94,7 +96,7 @@ const getPublishedJobsController = async (req, res, next) => {
 
 const getJobDetailsController = async (req, res, next) => {
   try {
-    const job = await getJobDetails(req.params.jobId);
+    const job = await getJobDetails(req.user._id, req.params.jobId);
 
     res.status(200).json({
       success: true,
