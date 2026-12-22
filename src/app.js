@@ -13,6 +13,7 @@ const employerRoutes = require("./routes/employer.route");
 const professionalProfileRouter = require("./routes/professionalProfile.route");
 const connectionRouter = require("./routes/connection.routes.js");
 const cors = require("cors");
+const { jobRouter } = require("./routes/job.router.js");
 const app = express();
 
 app.use(express.json());
@@ -43,6 +44,7 @@ app.use("/api/wishlist", wishlistRoutes);
 app.use("/api/connect/profile", professionalProfileRouter);
 app.use("/api/connect/network", connectionRouter);
 app.use("/api/connect/chat", chatRouter);
+app.use("/api/connect/jobs", jobRouter);
 app.use(errorHandler);
 
 module.exports = app;
