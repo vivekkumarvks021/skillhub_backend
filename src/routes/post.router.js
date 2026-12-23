@@ -17,11 +17,15 @@ const {
   getFeedPostsController,
   updatePostController,
   deletePostController,
+  getPostAttachmentController,
 } = require("../controllers/post.controller");
 const {
   likePostController,
   unlikePostController,
 } = require("../controllers/postLike.controller");
+const {
+  uploadPostAttachments,
+} = require("../middlewares/postAttachmentUpload.middleware");
 
 const postRouter = express.Router();
 
@@ -29,7 +33,12 @@ postRouter.use(requireAuth, allowRoles("developer", "employer"));
 
 postRouter.get("/", getFeedPostsController);
 
-postRouter.post("/posts", validatePost, createPostController);
+postRouter.post(
+  "/posts",
+  uploadPostAttachments,
+  validatePost,
+  createPostController,
+);
 
 postRouter.patch("/posts/:postId", validatePost, updatePostController);
 
@@ -54,6 +63,11 @@ postRouter.patch(
 postRouter.delete(
   "/posts/:postId/comments/:commentId",
   deleteCommentController,
+);
+
+postRouter.get(
+  "/posts/:postId/attachments/:attachmentId",
+  getPostAttachmentController,
 );
 
 module.exports = { postRouter };

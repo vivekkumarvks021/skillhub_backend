@@ -1,12 +1,14 @@
 const validatePost = (req, res, next) => {
-  const { content } = req.body || {};
+  const { content = "" } = req.body || {};
 
   const errors = [];
 
-  if (typeof content !== "string" || !content.trim()) {
-    errors.push("Post content is required");
+  if (typeof content !== "string") {
+    errors.push("Invalid post content");
   } else if (content.trim().length > 3000) {
     errors.push("Post content cannot exceed 3000 characters");
+  } else if (req.method === "POST" && !content.trim() && !req.files?.length) {
+    errors.push("Post content or attachment is required");
   }
 
   if (errors.length) {

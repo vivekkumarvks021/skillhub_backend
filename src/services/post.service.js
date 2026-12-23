@@ -3,6 +3,11 @@ const PostLike = require("../models/postLike.model");
 const { POST_TYPE } = require("../constants/post.constants");
 const { createHttpError } = require("../utils/job.utils");
 const PostComment = require("../models/postComment.model");
+const {
+  savePostAttachments,
+  deletePostAttachments,
+  getAttachmentPath,
+} = require("./postAttachmentStorage.service");
 const validatePostId = (postId) => {
   if (!/^[a-fA-F0-9]{24}$/.test(postId)) {
     throw createHttpError("Invalid post ID", 400);
@@ -22,14 +27,44 @@ const ensurePostExists = async (postId) => {
   }
 };
 
-const createPost = async (userId, postData) => {
-  const post = await Post.create({
-    author: userId,
-    type: POST_TYPE.STANDARD,
-    content: postData.content,
-  });
+const formatPost = (post) => {
+  const data = post.toObject ? post.toObject() : post;
 
-  return post.populate("author", "name role");
+  return {
+    ...data,
+
+    attachments: (data.attachments || []).map(
+      ({ storageKey, ...attachment }) => ({
+        ...attachment,
+        url: `/api/connect/feed/posts/${data._id}/attachments/${attachment._id}`,
+      }),
+    ),
+  };
+};
+
+const createPost = async (userId, postData, files = []) => {
+  const attachments = await savePostAttachments(files);
+
+  let post;
+
+  try {
+    post = await Post.create({
+      author: userId,
+      type: POST_TYPE.STANDARD,
+      content: postData.content,
+      attachments,
+    });
+  } catch (error) {
+    await deletePostAttachments(attachments).catch((cleanupError) => {
+      console.error("Attachment cleanup failed:", cleanupError);
+    });
+
+    throw error;
+  }
+
+  await post.populate("author", "name role");
+
+  return formatPost(post);
 };
 
 const getFeedPosts = async (userId, { page = 1, limit = 10 } = {}) => {
@@ -106,7 +141,7 @@ const getFeedPosts = async (userId, { page = 1, limit = 10 } = {}) => {
     const postId = post._id.toString();
 
     return {
-      ...post,
+      ...formatPost(post),
       likesCount: likeCountMap.get(postId) || 0,
       isLiked: likedPostIds.has(postId),
       commentsCount: commentCountMap.get(postId) || 0,
@@ -127,13 +162,31 @@ const getFeedPosts = async (userId, { page = 1, limit = 10 } = {}) => {
 const updatePost = async (userId, postId, postData) => {
   validatePostId(postId);
 
+  const filter = {
+    _id: postId,
+    author: userId,
+    type: POST_TYPE.STANDARD,
+    deletedAt: null,
+  };
+
+  if (!postData.content) {
+    const existingPost = await Post.findOne(filter)
+      .select("attachments")
+      .lean();
+
+    if (!existingPost) {
+      throw createHttpError("Post not found or access denied", 404);
+    }
+
+    if (!existingPost.attachments?.length) {
+      throw createHttpError("Post content is required", 400);
+    }
+
+    filter["attachments.0"] = { $exists: true };
+  }
+
   const post = await Post.findOneAndUpdate(
-    {
-      _id: postId,
-      author: userId,
-      type: POST_TYPE.STANDARD,
-      deletedAt: null,
-    },
+    filter,
     {
       $set: {
         content: postData.content,
@@ -150,7 +203,7 @@ const updatePost = async (userId, postId, postData) => {
     throw createHttpError("Post not found or access denied", 404);
   }
 
-  return post;
+  return formatPost(post);
 };
 
 const deletePost = async (userId, postId) => {
@@ -178,9 +231,46 @@ const deletePost = async (userId, postId) => {
   }
 };
 
+const getPostAttachment = async (postId, attachmentId) => {
+  validatePostId(postId);
+
+  if (!/^[a-fA-F0-9]{24}$/.test(attachmentId)) {
+    throw createHttpError("Invalid attachment ID", 400);
+  }
+
+  const post = await Post.findOne({
+    _id: postId,
+    type: POST_TYPE.STANDARD,
+    deletedAt: null,
+  })
+    .select("attachments")
+    .lean();
+
+  if (!post) {
+    throw createHttpError("Post not found", 404);
+  }
+
+  const attachment = post.attachments?.find(
+    (item) => item._id.toString() === attachmentId,
+  );
+
+  if (!attachment) {
+    throw createHttpError("Attachment not found", 404);
+  }
+
+  return {
+    filePath: getAttachmentPath(attachment.storageKey),
+    fileName: attachment.originalName,
+    mimeType: attachment.mimeType,
+    type: attachment.type,
+  };
+};
+
 module.exports = {
   createPost,
   getFeedPosts,
   updatePost,
   deletePost,
+  ensurePostExists,
+  getPostAttachment,
 };

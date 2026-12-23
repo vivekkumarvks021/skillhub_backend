@@ -1,13 +1,19 @@
+const { POST_ATTACHMENT_TYPE } = require("../constants/post.constants");
 const {
   createPost,
   getFeedPosts,
   updatePost,
   deletePost,
+  getPostAttachment,
 } = require("../services/post.service");
 
 const createPostController = async (req, res, next) => {
   try {
-    const post = await createPost(req.user._id, req.validatedPostData);
+    const post = await createPost(
+      req.user._id,
+      req.validatedPostData,
+      req.files || [],
+    );
 
     res.status(201).json({
       success: true,
@@ -63,9 +69,45 @@ const deletePostController = async (req, res, next) => {
   }
 };
 
+const getPostAttachmentController = async (req, res, next) => {
+  try {
+    const attachment = await getPostAttachment(
+      req.params.postId,
+      req.params.attachmentId,
+    );
+
+    res.set("Cache-Control", "private, no-store");
+    res.set("X-Content-Type-Options", "nosniff");
+
+    res.type(attachment.mimeType);
+
+    const handleError = (error) => {
+      if (!error) return;
+
+      if (
+        !res.headersSent &&
+        (error.code === "ENOENT" || error.status === 404)
+      ) {
+        return next(createHttpError("Attachment file not found", 404));
+      }
+
+      next(error);
+    };
+
+    if (attachment.type === POST_ATTACHMENT_TYPE.IMAGE) {
+      return res.sendFile(attachment.filePath, handleError);
+    }
+
+    return res.download(attachment.filePath, attachment.fileName, handleError);
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   createPostController,
   getFeedPostsController,
   updatePostController,
   deletePostController,
+  getPostAttachmentController,
 };
