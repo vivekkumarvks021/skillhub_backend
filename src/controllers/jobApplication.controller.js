@@ -4,6 +4,7 @@ const {
   withdrawApplication,
   getJobApplicants,
   updateApplicationStatus,
+  getApplicationResume,
 } = require("../services/jobApplication.service");
 
 const applyForJobController = async (req, res, next) => {
@@ -12,12 +13,19 @@ const applyForJobController = async (req, res, next) => {
       req.user._id,
       req.params.jobId,
       req.validatedApplicationData,
+      req.file,
     );
+
+    const data = application.toObject();
+
+    if (data.resume) {
+      delete data.resume.storageKey;
+    }
 
     res.status(201).json({
       success: true,
       message: "Job application submitted successfully",
-      data: application,
+      data,
     });
   } catch (error) {
     next(error);
@@ -90,10 +98,32 @@ const updateApplicationStatusController = async (req, res, next) => {
   }
 };
 
+const downloadApplicationResumeController = async (req, res, next) => {
+  try {
+    const { filePath, fileName } = await getApplicationResume(
+      req.user._id,
+      req.params.jobId,
+      req.params.applicationId,
+    );
+
+    res.set("Cache-Control", "private, no-store");
+    res.set("X-Content-Type-Options", "nosniff");
+
+    res.download(filePath, fileName, (error) => {
+      if (error) {
+        next(error);
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   applyForJobController,
   getMyApplicationsController,
   withdrawApplicationController,
   getJobApplicantsController,
   updateApplicationStatusController,
+  downloadApplicationResumeController,
 };

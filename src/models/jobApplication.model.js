@@ -4,6 +4,37 @@ const {
   JOB_APPLICATION_STATUS,
 } = require("../constants/jobApplication.constants");
 
+const resumeSchema = new mongoose.Schema(
+  {
+    originalName: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+
+    storageKey: {
+      type: String,
+      required: true,
+    },
+
+    mimeType: {
+      type: String,
+      enum: ["application/pdf"],
+      required: true,
+    },
+
+    size: {
+      type: Number,
+      required: true,
+      min: 1,
+      max: 5 * 1024 * 1024,
+    },
+  },
+  {
+    _id: false,
+  },
+);
+
 const jobApplicationSchema = new mongoose.Schema(
   {
     job: {
@@ -26,11 +57,9 @@ const jobApplicationSchema = new mongoose.Schema(
       required: true,
     },
 
-    resumeUrl: {
-      type: String,
-      trim: true,
-      maxlength: 2048,
-      default: "",
+    resume: {
+      type: resumeSchema,
+      default: null,
     },
 
     coverLetter: {

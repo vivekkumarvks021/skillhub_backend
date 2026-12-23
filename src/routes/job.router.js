@@ -15,6 +15,7 @@ const {
   withdrawApplicationController,
   getJobApplicantsController,
   updateApplicationStatusController,
+  downloadApplicationResumeController,
 } = require("../controllers/jobApplication.controller");
 const {
   saveJobController,
@@ -30,6 +31,7 @@ const { validateCreateJob } = require("../validators/job.validator");
 
 const requireAuth = require("../middlewares/auth.middleware");
 const allowRoles = require("../middlewares/role.middleware");
+const { uploadResume } = require("../middlewares/resumeUpload.middleware");
 
 const jobRouter = express.Router();
 
@@ -42,6 +44,7 @@ jobRouter.get("/browse", getPublishedJobsController);
 jobRouter.get("/browse/:jobId", getJobDetailsController);
 jobRouter.post(
   "/browse/:jobId/apply",
+  uploadResume,
   validateJobApplication,
   applyForJobController,
 );
@@ -71,5 +74,15 @@ jobRouter.get("/employer", getEmployerJobsController);
 jobRouter.put("/:jobId", validateCreateJob, updateJobController);
 jobRouter.patch("/:jobId/publish", publishJobController);
 jobRouter.patch("/:jobId/close", closeJobController);
+jobRouter.get("/:jobId/applications", getJobApplicantsController);
+jobRouter.patch(
+  "/:jobId/applications/:applicationId/status",
+  updateApplicationStatusController,
+);
+
+jobRouter.get(
+  "/:jobId/applications/:applicationId/resume",
+  downloadApplicationResumeController,
+);
 
 module.exports = { jobRouter };

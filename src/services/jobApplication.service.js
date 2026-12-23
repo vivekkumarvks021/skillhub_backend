@@ -1,7 +1,11 @@
 const Job = require("../models/job.model");
 const JobApplication = require("../models/jobApplication.model");
 const ProfessionalProfile = require("../models/professionalProfile.model");
-
+const {
+  saveResume,
+  deleteResume,
+  getResumePath,
+} = require("./resumeStorage.service");
 const {
   JOB_APPLICATION_STATUS,
   APPLICATION_ALLOWED_TRANSITIONS,
@@ -13,9 +17,13 @@ const {
   getOwnedJobFilter,
 } = require("../utils/job.utils");
 
-const applyForJob = async (userId, jobId, applicationData) => {
+const applyForJob = async (userId, jobId, applicationData, resumeFile) => {
   if (!/^[a-fA-F0-9]{24}$/.test(jobId)) {
     throw createHttpError("Invalid job ID", 400);
+  }
+
+  if (!resumeFile) {
+    throw createHttpError("Resume is required", 400);
   }
 
   const [job, profile] = await Promise.all([
@@ -44,15 +52,32 @@ const applyForJob = async (userId, jobId, applicationData) => {
     );
   }
 
+  const existingApplication = await JobApplication.exists({
+    job: jobId,
+    applicant: userId,
+  });
+
+  if (existingApplication) {
+    throw createHttpError("You have already applied for this job", 409);
+  }
+
+  const resume = await saveResume(resumeFile);
+
   try {
     return await JobApplication.create({
-      ...applicationData,
       job: jobId,
       applicant: userId,
       professionalProfile: profile._id,
+      coverLetter: applicationData.coverLetter || "",
+      resume,
       status: JOB_APPLICATION_STATUS.APPLIED,
     });
   } catch (error) {
+    // Cleanup uploaded resume if application creation fails
+    await deleteResume(resume.storageKey).catch((cleanupError) => {
+      console.error("Resume cleanup failed:", cleanupError);
+    });
+
     if (error.code === 11000) {
       throw createHttpError("You have already applied for this job", 409);
     }
@@ -264,10 +289,43 @@ const updateApplicationStatus = async (
   return updatedApplication;
 };
 
+const getApplicationResume = async (userId, jobId, applicationId) => {
+  if (!/^[a-fA-F0-9]{24}$/.test(jobId)) {
+    throw createHttpError("Invalid job ID", 400);
+  }
+
+  if (!/^[a-fA-F0-9]{24}$/.test(applicationId)) {
+    throw createHttpError("Invalid application ID", 400);
+  }
+
+  await ensureJobOwnership(userId, jobId);
+
+  const application = await JobApplication.findOne({
+    _id: applicationId,
+    job: jobId,
+  })
+    .select("resume")
+    .lean();
+
+  if (!application) {
+    throw createHttpError("Application not found", 404);
+  }
+
+  if (!application.resume?.storageKey) {
+    throw createHttpError("Resume not found", 404);
+  }
+
+  return {
+    filePath: getResumePath(application.resume.storageKey),
+    fileName: application.resume.originalName || "resume.pdf",
+  };
+};
+
 module.exports = {
   applyForJob,
   getMyApplications,
   withdrawApplication,
   getJobApplicants,
   updateApplicationStatus,
+  getApplicationResume,
 };
