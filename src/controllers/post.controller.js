@@ -21,7 +21,7 @@ const createPostController = async (req, res, next) => {
 
 const getFeedPostsController = async (req, res, next) => {
   try {
-    const data = await getFeedPosts(req.query);
+    const data = await getFeedPosts(req.user._id, req.query);
 
     res.status(200).json({
       success: true,
