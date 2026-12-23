@@ -1,5 +1,5 @@
 const { JOB_STATUS } = require("../constants/job.constants");
-
+const EmployerProfile = require("../models/employerProfile.model");
 const createHttpError = (message, statusCode) => {
   const error = new Error(message);
   error.statusCode = statusCode;
